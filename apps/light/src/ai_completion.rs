@@ -211,25 +211,27 @@ impl App {
     fn ai_job(&self) -> Option<Job> {
         let cfg = &self.settings.ai_completion;
         let d = self.docs.get(self.active)?;
-        let lang = d.ed.language().cloned()?;
         let text = d.ed.text().to_string();
         let caret = d.ed.caret();
         if text[..caret].is_empty() {
             return None;
         }
-        // the names the file uses that the project defines elsewhere, in the order they are used here
+        // the names the file uses that the project defines elsewhere, in the order they are used here (a language of
+        // a module; Lisp has no such language here, and its own index is not read this way)
         let mut notes: Vec<(String, PathBuf, usize)> = vec![];
-        for name in identifiers(&text, "", caret, &lang) {
-            if notes.len() >= MAX_NOTES {
-                break;
-            }
-            if notes.iter().any(|(n, _, _)| *n == name) {
-                continue;
-            }
-            if let Some(e) = self.hover.index.get(&name).first()
-                && Some(&e.path) != d.path.as_ref()
-            {
-                notes.push((name, e.path.clone(), e.line));
+        if let Some(lang) = d.ed.language() {
+            for name in identifiers(&text, "", caret, lang) {
+                if notes.len() >= MAX_NOTES {
+                    break;
+                }
+                if notes.iter().any(|(n, _, _)| *n == name) {
+                    continue;
+                }
+                if let Some(e) = self.hover.index.get(&name).first()
+                    && Some(&e.path) != d.path.as_ref()
+                {
+                    notes.push((name, e.path.clone(), e.line));
+                }
             }
         }
         Some(Job {
