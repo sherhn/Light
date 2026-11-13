@@ -72,6 +72,27 @@ impl CustomTheme {
     }
 }
 
+/// Inline completion suggested by a completion-model server (see `ide_core::ai`). The server is any one speaking the
+/// OpenAI-compatible completions API - a local one on this machine, or a hosted one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiCompletion {
+    /// The suggestions are asked for only when this is on.
+    pub enabled: bool,
+    /// The base web address of the server; a fresh configuration points at the usual local address.
+    pub endpoint: String,
+    /// Access token for servers that ask for one; empty = no header.
+    pub api_key: String,
+    /// The name of the model the server completes with; empty = not set up yet.
+    pub model: String,
+}
+
+impl Default for AiCompletion {
+    fn default() -> Self {
+        AiCompletion { enabled: false, endpoint: crate::ai::DEFAULT_ENDPOINT.to_string(), api_key: String::new(), model: String::new() }
+    }
+}
+
 /// Read `#RRGGBB` or `#RRGGBBAA` (the `#` is optional, upper or lower case) as unmultiplied red, green, blue, alpha.
 pub fn parse_color(s: &str) -> Option<[u8; 4]> {
     let h = s.trim().trim_start_matches('#');
@@ -191,6 +212,8 @@ pub struct Settings {
     pub rainbow_brackets: bool,
     /// Show the completion popup automatically while typing.
     pub auto_popup: bool,
+    /// Inline completion suggested by a completion-model server.
+    pub ai_completion: AiCompletion,
     pub recent_projects: Vec<String>,
     pub last_project: Option<String>,
     /// Explicit path to the Lisp binary; empty = auto-detect.
@@ -252,6 +275,7 @@ impl Default for Settings {
             minimap: true,
             rainbow_brackets: true,
             auto_popup: true,
+            ai_completion: AiCompletion::default(),
             recent_projects: vec![],
             last_project: None,
             lisp_path: String::new(),
@@ -517,6 +541,20 @@ mod tests {
         let t = Settings::load_from(&f).linux_tools;
         assert_eq!(t.custom, [CustomTool { name: "Net".into(), packages: "nmap".into(), programs: String::new() }]);
         assert!(t.skipped.is_empty());
+    }
+
+    #[test]
+    fn ai_completion_defaults_to_off_and_survives_a_roundtrip() {
+        let d = TempDir::new("settings7");
+        let f = d.path().join("s.json");
+        fs::write(&f, r#"{"theme":"Dark"}"#).unwrap();
+        let s = Settings::load_from(&f);
+        assert!(!s.ai_completion.enabled, "older files do not turn the suggestions on");
+        assert!(!s.ai_completion.endpoint.is_empty());
+        assert!(s.ai_completion.model.is_empty());
+        let s = Settings { ai_completion: AiCompletion { enabled: true, endpoint: "http://127.0.0.1:9/v1".into(), api_key: "k".into(), model: "m".into() }, ..Settings::default() };
+        s.save_to(&f).unwrap();
+        assert_eq!(Settings::load_from(&f), s);
     }
 
     #[test]
