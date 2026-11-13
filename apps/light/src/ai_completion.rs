@@ -92,6 +92,9 @@ pub struct AiState {
     seen: Option<(u64, u64, usize)>,
     /// When the state was last seen (the UI clock): the server is asked after [`QUIET`] seconds of no change.
     quiet_since: f64,
+    /// The state a request went out for (or was dismissed at): one state is asked once, so an idle editor does not
+    /// ask the server over and over.
+    asked: Option<(u64, u64, usize)>,
 }
 
 impl App {
@@ -127,8 +130,8 @@ impl App {
             self.ai.quiet_since = self.now;
             self.ai.ghost = None;
         }
-        // the pause has lasted long enough and nothing is in the way: ask
-        if self.ai.pending.is_none() && self.ai.seen.is_some() && self.now - self.ai.quiet_since >= QUIET && self.ai_may_ask(ctx) {
+        // the pause has lasted long enough and nothing is in the way: ask (a state is asked once)
+        if self.ai.pending.is_none() && self.ai.seen.is_some() && self.ai.asked != key && self.now - self.ai.quiet_since >= QUIET && self.ai_may_ask(ctx) {
             self.ai_fire();
         }
         // wake up when the pause is over, even if no key comes in
@@ -146,6 +149,7 @@ impl App {
             return;
         }
         self.ai.quiet_since = self.now;
+        self.ai.asked = self.ai.seen;
         if let Some(job) = self.ai_job() {
             self.ai_send(job);
         }
@@ -181,6 +185,8 @@ impl App {
 
     pub fn ai_dismiss(&mut self) {
         self.ai.ghost = None;
+        // thrown away here: the same state is not asked for again
+        self.ai.asked = self.ai.seen;
     }
 
     /// Nothing in the way of a request: the server is set up, the editor has the keyboard, nothing is selected.
@@ -249,6 +255,7 @@ impl App {
     }
 
     fn ai_fire(&mut self) {
+        self.ai.asked = self.ai.seen;
         if let Some(job) = self.ai_job() {
             self.ai_send(job);
         }

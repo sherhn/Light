@@ -77,6 +77,9 @@ impl App {
                 self.repl.log.iter().any(|l| l.text.contains(t))
             }
             "completion" => self.completion.active && !self.completion.items.is_empty(),
+            // the completion server's suggestion stands at the caret (or none does)
+            "ai_ghost" => self.ai_ghost_live(),
+            "ai_no_ghost" => self.ai.ghost.is_none(),
             "hover" => self.hover.info.is_some(),
             "checks_idle" => self.checks.idle(),
             "debug_paused" => self.debug.status == crate::app_debug::DebugStatus::Paused && self.debug.stopped.as_ref().is_some_and(|s| !s.frames.is_empty() && !s.scopes.is_empty()) && !self.debug.variables.is_empty(),

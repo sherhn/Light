@@ -1,0 +1,38 @@
+"""A small server for the AI completion tests: answers every completions request with a fixed continuation."""
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# what every request is answered with: the body of the function being typed
+COMPLETION = "    a + b\n}"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length).decode("utf-8", "replace")) if length else {}
+        data = json.dumps({"choices": [{"text": COMPLETION}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+        # what the IDE asked, for the tests to look at
+        with open(self.server.log_path, "w", encoding="utf-8") as f:
+            json.dump({"prompt": body.get("prompt"), "model": body.get("model"), "stop": body.get("stop")}, f, ensure_ascii=False)
+
+
+class Server:
+    def start(self, log_path):
+        self.log_path = log_path
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/v1"
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        return self
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()

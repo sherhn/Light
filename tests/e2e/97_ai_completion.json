@@ -1,0 +1,37 @@
+[
+  {"op": "log", "value": "@ai_server: the completion server's suggestion stands dimmed at the caret, Tab takes it in"},
+  {"op": "open_project", "path": "${PROJ}"},
+  {"op": "wait", "what": "index"},
+  {"op": "open", "path": "${PROJ}/src/scratch.lisp"},
+  {"op": "frames", "value": 4},
+
+  {"op": "log", "value": "asked by hand (Alt+Slash): the answer stands after the caret, Tab takes it in as one undo step"},
+  {"op": "set_text", "value": ";; Adds the numbers.\n(defun add (a b)"},
+  {"op": "caret", "line": 2, "col": 17},
+  {"op": "key", "value": "Alt+Slash"},
+  {"op": "wait", "what": "ai_ghost"},
+  {"op": "screenshot", "path": "${SHOTS}/${NAME}_ghost.png"},
+  {"op": "key", "value": "Tab"},
+  {"op": "assert_text", "value": ";; Adds the numbers.\n(defun add (a b)\n    a + b\n}"},
+  {"op": "command", "value": "edit.undo"},
+  {"op": "assert_text", "value": ";; Adds the numbers.\n(defun add (a b)"},
+
+  {"op": "log", "value": "what was sent: the FIM prompt with the text around the caret and the model's name"},
+  {"op": "wait", "what": "file_contains", "path": "${CFG}/ai-request.json", "value": "<|fim_prefix|>"},
+  {"op": "wait", "what": "file_contains", "path": "${CFG}/ai-request.json", "value": "<|fim_suffix|>"},
+  {"op": "wait", "what": "file_contains", "path": "${CFG}/ai-request.json", "value": "<|fim_middle|>"},
+  {"op": "wait", "what": "file_contains", "path": "${CFG}/ai-request.json", "value": "test-model"},
+
+  {"op": "log", "value": "after the pause in typing the server is asked on its own"},
+  {"op": "set_text", "value": ";; Adds the numbers.\n(defun mul (a b)"},
+  {"op": "caret", "line": 2, "col": 17},
+  {"op": "wait", "what": "ai_ghost", "timeout": 20},
+  {"op": "screenshot", "path": "${SHOTS}/${NAME}_auto.png"},
+
+  {"op": "log", "value": "Escape throws the suggestion away, and the same state is not asked again"},
+  {"op": "key", "value": "Escape"},
+  {"op": "wait", "what": "ai_no_ghost"},
+  {"op": "sleep", "value": 2.0},
+  {"op": "wait", "what": "ai_no_ghost"},
+  {"op": "quit"}
+]

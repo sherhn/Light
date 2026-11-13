@@ -18,6 +18,7 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
+import fake_ai
 import fake_github
 import fake_http
 PROFILE = "release" if "--release" in sys.argv else "debug"
@@ -86,6 +87,7 @@ def run_one(script_path):
     # set before anything can return: the cleanup below stops it
     github = None
     http_server = None
+    ai_server = None
     try:
         proj = make_fixture(tmp)
         if "@path_completion" in script_path.read_text(encoding="utf-8"):
@@ -104,6 +106,14 @@ def run_one(script_path):
         if "@http_server" in text:
             http_server = fake_http.Server().start()
             text = text.replace("${HTTP}", http_server.url)
+        if "@ai_server" in text:
+            # the mock of a completion-model server: ${AI} is its base address, and what the IDE
+            # actually asked is left in ai-request.json for the script's file checks
+            ai_server = fake_ai.Server().start(tmp / "cfg" / "ai-request.json")
+            config = tmp / "cfg"
+            config.mkdir(exist_ok=True)
+            (config / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "endpoint": ai_server.url, "model": "test-model"}}), encoding="utf-8")
+            text = text.replace("${AI}", ai_server.url)
         text = text.replace("${GH_TOKEN}", fake_github.FAKE_TOKEN).replace("${PROJ}", fwd(proj)).replace("${SHOTS}", fwd(SHOTS)).replace("${NAME}", name).replace("${CFG}", fwd(tmp / "cfg")).replace("${SEP}", "\\\\" if os.name == "nt" else "/")
         if "@needs_python" in text and not (shutil.which("py") or shutil.which("python3")):
             # a real interpreter is what the script checks files with
@@ -449,6 +459,8 @@ def run_one(script_path):
             github.stop()
         if http_server is not None:
             http_server.stop()
+        if ai_server is not None:
+            ai_server.stop()
         if os.environ.get("KEEP"):
             print(f"  kept fixture: {tmp}")
         else:
