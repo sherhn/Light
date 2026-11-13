@@ -1,0 +1,352 @@
+//! Inline completion through a completion-model server that speaks the OpenAI-compatible completions API (a local
+//! server on this machine or a hosted one). The prompt is filled-in-the-middle: the text before the caret, the text
+//! after it and, when the project can offer them, a few signatures of the names the file already uses.
+//!
+//! ```text
+//! <|fim_prefix|>// Adds the numbers.\nfn add(a: i32, b: i32) -> i32 {\n<|fim_suffix|>\n}<|fim_middle|>
+//! ```
+//!
+//! The request runs on the calling thread (the app calls it from a worker) and is sent with `curl`, the same way the
+//! `.http` client sends its requests. The answer is the raw continuation, cut at the model's end-of-completion mark.
+//!
+//! ```text
+//! POST {endpoint}/completions  {"model": m, "prompt": ..., "max_tokens": 200, "temperature": 0.2, "stop": [...]}
+//! ```
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// The base web address of the server a fresh configuration points at (the usual port of a local model server).
+pub const DEFAULT_ENDPOINT: &str = "http://localhost:11434/v1";
+
+/// Seconds the request may take in total; a small local model answers well within it, a slow one is not worth the wait.
+pub const TIMEOUT_SECS: u64 = 30;
+
+/// The most tokens an answer may have: a completion of a few lines, not a chapter.
+const MAX_TOKENS: u32 = 200;
+
+const TEMPERATURE: f32 = 0.2;
+
+/// The characters of the text before the caret that go into the prompt (the part closest to the caret is kept).
+const PREFIX_CHARS: usize = 12_000;
+
+/// The characters of the text after the caret that go into the prompt.
+const SUFFIX_CHARS: usize = 3_000;
+
+/// The most characters of the project's signature notes that go into the prompt.
+const NOTES_CHARS: usize = 2_000;
+
+/// The marks the model may print to end its completion (or to start over); the answer stops at the first of them.
+const END_MARKS: &[&str] = &["<|fim_end|>", "<|endoftext|>", "<|fim_prefix|>", "<|fim_suffix|>", "<|file_sep|>"];
+
+/// The line `curl` ends what it prints with, carrying the HTTP status.
+pub const MARK: &str = "@@light-ai@@";
+
+/// One request to the server.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Query {
+    /// The base address, e.g. [`DEFAULT_ENDPOINT`]; `/completions` is appended unless the address already ends with it.
+    pub endpoint: String,
+    /// Access token for servers that ask for one; empty = no header.
+    pub api_key: String,
+    /// The name of the model the server completes with.
+    pub model: String,
+    /// The full filled-in-the-middle prompt, as [`fim_prompt`] builds it.
+    pub prompt: String,
+}
+
+/// The parts of the file the prompt is built from: the notes are the project's signatures as lines, the prefix is the
+/// text before the caret and the suffix the text after it.
+pub struct Prompt<'a> {
+    pub notes: &'a str,
+    pub prefix: &'a str,
+    pub suffix: &'a str,
+}
+
+/// The filled-in-the-middle prompt for the caret: the signatures the project offers as comment lines, then the text
+/// before the caret (kept whole when it fits, otherwise its end) and the text after it (its beginning).
+pub fn fim_prompt(prompt: &Prompt) -> String {
+    let notes = head_chars(prompt.notes, NOTES_CHARS);
+    let prefix = tail_chars(prompt.prefix, PREFIX_CHARS);
+    let suffix = head_chars(prompt.suffix, SUFFIX_CHARS);
+    let mut p = String::with_capacity(notes.len() + prefix.len() + suffix.len() + 64);
+    p.push_str("<|fim_prefix|>");
+    p.push_str(notes);
+    p.push_str(prefix);
+    p.push_str("<|fim_suffix|>");
+    p.push_str(suffix);
+    p.push_str("<|fim_middle|>");
+    p
+}
+
+/// The address the request goes to: `endpoint` with `/completions` appended (a trailing `/` is dropped first), unless
+/// it already ends with `/completions`.
+pub fn url(endpoint: &str) -> String {
+    let base = endpoint.trim_end_matches('/');
+    if base.ends_with("/completions") {
+        base.to_string()
+    } else {
+        format!("{base}/completions")
+    }
+}
+
+/// The JSON body of the request.
+pub fn body(query: &Query) -> String {
+    serde_json::json!({
+        "model": query.model,
+        "prompt": query.prompt,
+        "max_tokens": MAX_TOKENS,
+        "temperature": TEMPERATURE,
+        "stream": false,
+        "stop": END_MARKS,
+    })
+    .to_string()
+}
+
+/// The arguments of the `curl` that sends `query`; the body is read from `body_path`, and what `curl` prints is the
+/// response's body followed by a [`MARK`] line with the HTTP status.
+pub fn curl_args(query: &Query, body_path: &Path) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-sS".into(), format!("--max-time={TIMEOUT_SECS}"), "-X".into(), "POST".into()];
+    args.extend(["-H".to_string(), "Content-Type: application/json".into()]);
+    if !query.api_key.is_empty() {
+        args.extend(["-H".to_string(), format!("Authorization: Bearer {}", query.api_key)]);
+    }
+    args.extend(["--data-binary".to_string(), format!("@{}", body_path.display())]);
+    args.push("--write-out".into());
+    args.push(format!("\n{MARK} %{{http_code}}\n"));
+    args.extend(["--url".to_string(), url(&query.endpoint)]);
+    args
+}
+
+/// Send the query and return the completion: runs `curl` on the calling thread, so call it from a worker.
+pub fn run(query: &Query) -> Result<String, String> {
+    let dir = std::env::temp_dir();
+    let path: PathBuf = dir.join(format!("light-ai-{}-{}.json", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    let result = (|| {
+        std::fs::write(&path, body(query)).map_err(|e| format!("the request body was not written: {e}"))?;
+        let out = std::process::Command::new("curl").args(curl_args(query, &path)).output().map_err(|e| {
+            let hint = if e.kind() == std::io::ErrorKind::NotFound { " (curl not found)" } else { "" };
+            format!("curl could not start{hint}: {e}")
+        })?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return Err(if err.trim().is_empty() { format!("curl exited with {}", out.status) } else { err.trim().to_string() });
+        }
+        parse_output(&String::from_utf8_lossy(&out.stdout))
+    })();
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+/// Split what `curl` printed into the status and the body and read the completion out of the body.
+pub fn parse_output(output: &str) -> Result<String, String> {
+    let output = output.replace("\r\n", "\n");
+    let Some(mark) = output.rfind(MARK) else {
+        return Err("curl printed no status".into());
+    };
+    let status: u16 = output[mark + MARK.len()..].split_whitespace().next().unwrap_or("0").parse().unwrap_or(0);
+    let rest = output[..mark].strip_suffix('\n').unwrap_or(&output[..mark]);
+    if !(200..300).contains(&status) {
+        let why = serde_json::from_str::<serde_json::Value>(rest)
+            .ok()
+            .and_then(|v| Some(v.get("error")?.get("message")?.as_str()?.to_string()))
+            .unwrap_or_else(|| rest.chars().take(200).collect());
+        return Err(format!("the server answered {status}: {why}"));
+    }
+    parse_json(rest)
+}
+
+/// The completion of an answer body: `{"choices": [{"text": "..."}]}`, cut at the model's end mark.
+pub fn parse_json(body: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "the answer is not JSON".to_string())?;
+    if let Some(e) = v.get("error") {
+        let msg = e.get("message").and_then(|m| m.as_str()).unwrap_or("unknown error");
+        return Err(format!("the server reported an error: {msg}"));
+    }
+    let text = v
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("text"))
+        .and_then(|t| t.as_str())
+        .ok_or("the answer has no completion")?;
+    Ok(clean(text))
+}
+
+/// Cut the completion at the first end-of-completion mark, drop the leading indent the model echoed back (a newline
+/// stays: the continuation may begin on the next line) and drop the trailing whitespace.
+pub fn clean(text: &str) -> String {
+    let mut end = text.len();
+    for mark in END_MARKS {
+        if let Some(i) = text.find(mark) {
+            end = end.min(i);
+        }
+    }
+    text[..end].trim_start_matches([' ', '\t']).trim_end().to_string()
+}
+
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// The first at most `n` characters of `s`.
+fn head_chars(s: &str, n: usize) -> &str {
+    match s.char_indices().nth(n) {
+        Some((i, _)) => &s[..i],
+        None => s,
+    }
+}
+
+/// The last at most `n` characters of `s`, starting after a newline when the cut lands mid-line (a half line at the
+/// top of the prompt would confuse the model about the indentation).
+fn tail_chars(s: &str, n: usize) -> &str {
+    let Some((i, _)) = s.char_indices().nth(s.chars().count().saturating_sub(n)) else {
+        return s;
+    };
+    let cut = &s[i..];
+    if s[..i].is_empty() || s[..i].ends_with('\n') {
+        return cut;
+    }
+    match cut.find('\n') {
+        Some(j) => &cut[j + 1..],
+        None => cut,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompt_wraps_the_parts_in_the_fim_order() {
+        let p = fim_prompt(&Prompt { notes: "// sigs\n", prefix: "fn add() {\n", suffix: "\n}" });
+        assert_eq!(p, "<|fim_prefix|>// sigs\nfn add() {\n<|fim_suffix|>\n}<|fim_middle|>");
+    }
+
+    #[test]
+    fn a_long_prefix_keeps_its_end_and_starts_at_a_line() {
+        let lines: String = (0..3000).map(|i| format!("line {i}\n")).collect();
+        let p = fim_prompt(&Prompt { notes: "", prefix: &lines, suffix: "" });
+        assert!(p.starts_with("<|fim_prefix|>line "), "a whole line, not a half one");
+        assert!(p.contains("line 2999\n<|fim_suffix|>"), "the end nearest the caret is kept");
+        assert!(p.len() < PREFIX_CHARS * 4 + 64);
+    }
+
+    #[test]
+    fn a_short_text_is_not_cut() {
+        let p = fim_prompt(&Prompt { notes: "", prefix: "abc", suffix: "def" });
+        assert!(p.contains("abcdef") || p.contains("abc<|fim_suffix|>def"));
+    }
+
+    #[test]
+    fn the_url_gets_completions_appended_once() {
+        assert_eq!(url("http://localhost:11434/v1"), "http://localhost:11434/v1/completions");
+        assert_eq!(url("http://localhost:11434/v1/"), "http://localhost:11434/v1/completions");
+        assert_eq!(url("http://localhost:11434/v1/completions"), "http://localhost:11434/v1/completions");
+    }
+
+    #[test]
+    fn the_body_carries_the_model_the_prompt_and_the_stops() {
+        let q = Query { endpoint: "http://x/v1".into(), api_key: String::new(), model: "m".into(), prompt: "p".into() };
+        let v: serde_json::Value = serde_json::from_str(&body(&q)).unwrap();
+        assert_eq!(v["model"], "m");
+        assert_eq!(v["prompt"], "p");
+        assert_eq!(v["max_tokens"], MAX_TOKENS);
+        assert_eq!(v["stream"], false);
+        assert!(v["stop"].as_array().unwrap().iter().any(|s| s == "<|fim_end|>"));
+    }
+
+    #[test]
+    fn the_curl_arguments_post_the_body_and_name_the_url() {
+        let q = Query { endpoint: "http://x/v1".into(), api_key: "k".into(), model: "m".into(), prompt: "p".into() };
+        let a = curl_args(&q, Path::new("/tmp/b.json"));
+        assert!(a.contains(&"POST".to_string()));
+        assert!(a.iter().any(|s| s == "Authorization: Bearer k"));
+        assert!(a.iter().any(|s| s.contains(MARK)));
+        assert!(a.iter().any(|s| s.contains("/tmp/b.json")));
+        assert!(a.last().unwrap().starts_with("http://x/v1/completions"));
+        let q = Query { api_key: String::new(), ..q };
+        let a = curl_args(&q, Path::new("/tmp/b.json"));
+        assert!(!a.iter().any(|s| s.contains("Authorization")));
+    }
+
+    #[test]
+    fn an_answer_is_read_and_cut_at_the_end_mark() {
+        let out = "{\"choices\":[{\"text\":\"    return 42<|fim_end|> more\"}]}\n\n@@light-ai@@ 200\n";
+        assert_eq!(parse_output(out).unwrap(), "return 42");
+        assert_eq!(parse_json(r#"{"choices":[{"text":"  x  "}]}"#).unwrap(), "x");
+    }
+
+    #[test]
+    fn an_error_status_carries_the_server_message() {
+        let out = "{\"error\":{\"message\":\"model not found\"}}\n\n@@light-ai@@ 404\n";
+        let e = parse_output(out).unwrap_err();
+        assert!(e.contains("404") && e.contains("model not found"), "{e}");
+    }
+
+    #[test]
+    fn a_json_error_in_a_200_answer_is_an_error() {
+        let e = parse_json(r#"{"error":{"message":"bad model"}}"#).unwrap_err();
+        assert!(e.contains("bad model"));
+        assert!(parse_json("not json").unwrap_err().contains("not JSON"));
+        assert!(parse_json(r#"{"choices":[]}"#).unwrap_err().contains("no completion"));
+    }
+
+    #[test]
+    fn clean_stops_at_any_end_mark_and_trims_the_tail() {
+        assert_eq!(clean("abc<|endoftext|>"), "abc");
+        assert_eq!(clean("abc<|file_sep|>x"), "abc");
+        assert_eq!(clean("  abc \n\n"), "abc");
+        assert_eq!(clean("\n    body;\n"), "\n    body;");
+    }
+
+    /// A local server that answers one request with `status` and `answer` and hands back what was asked.
+    fn fake_server(status: &'static str, answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 65536];
+            let mut got = Vec::new();
+            loop {
+                let n = s.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                if let Ok(t) = std::str::from_utf8(&got)
+                    && let Some(i) = t.find("\r\n\r\n")
+                {
+                    let len: usize = t.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap_or(0))).unwrap_or(0);
+                    if got.len() >= i + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let head = String::from_utf8_lossy(&got).to_string();
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{answer}", answer.len());
+            let _ = s.write_all(reply.as_bytes());
+            let _ = s.flush();
+            head
+        });
+        (format!("http://{addr}/v1"), handle)
+    }
+
+    #[test]
+    fn a_real_roundtrip_against_a_local_server() {
+        let (endpoint, handle) = fake_server("200 OK", r#"{"choices":[{"text":"ok-knight"}]}"#);
+        let q = Query { endpoint, api_key: "test-key".into(), model: "m".into(), prompt: "p".into() };
+        assert_eq!(run(&q).unwrap(), "ok-knight");
+        let head = handle.join().unwrap();
+        assert!(head.starts_with("POST /v1/completions"), "{head}");
+        assert!(head.contains("Authorization: Bearer test-key"), "{head}");
+        assert!(head.contains("\"prompt\":\"p\""), "{head}");
+    }
+
+    #[test]
+    fn an_error_answer_from_a_local_server_is_an_error() {
+        let (endpoint, handle) = fake_server("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+        let q = Query { endpoint, api_key: String::new(), model: "m".into(), prompt: "p".into() };
+        let e = run(&q).unwrap_err();
+        assert!(e.contains("401") && e.contains("bad key"), "{e}");
+        handle.join().unwrap();
+    }
+}
