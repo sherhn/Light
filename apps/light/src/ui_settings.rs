@@ -14,7 +14,7 @@ use crate::theme::Palette;
 use crate::widgets::{self, TextField};
 
 /// The settings pages; `WSL_PAGE` is the index of the Linux (WSL) one.
-pub const PAGES: [(&str, Icon); 9] = [("Appearance", Icon::Palette), ("Editor", Icon::Code), ("Lisp & REPL", Icon::Repl), ("Linux (WSL)", Icon::Linux), ("Modules", Icon::Puzzle), ("Version Control", Icon::Branch), ("Keymap", Icon::Keyboard), ("Project", Icon::Folder), ("Updates", Icon::Download)];
+pub const PAGES: [(&str, Icon); 10] = [("Appearance", Icon::Palette), ("Editor", Icon::Code), ("Lisp & REPL", Icon::Repl), ("Linux (WSL)", Icon::Linux), ("Modules", Icon::Puzzle), ("Version Control", Icon::Branch), ("Keymap", Icon::Keyboard), ("Project", Icon::Folder), ("Updates", Icon::Download), ("AI", Icon::Sparkle)];
 pub const WSL_PAGE: usize = 3;
 pub const LISP_PAGE: usize = 2;
 /// The settings of the open project (only while one is open).
@@ -174,6 +174,7 @@ impl App {
                     ui.set_width(body.width() - 14.0);
                     match page {
                         8 => self.draw_updates_settings(ui),
+                        9 => self.draw_ai_settings(ui),
                         0 => {
                             group(ui, &pal, tr("Theme"), |ui, rows| {
                                 rows.row(ui, &pal, tr("Color theme"), tr("Dark, light, or your own with every color set by hand"), 280.0, |ui| {
@@ -446,6 +447,29 @@ pub(crate) fn hidden_lines(text: &str) -> Vec<String> {
 }
 
 impl App {
+    /// The page of the completion-model server: that it does, where it is and what it is called.
+    fn draw_ai_settings(&mut self, ui: &mut egui::Ui) {
+        let pal = self.pal;
+        let ai = &mut self.settings.ai_completion;
+        group(ui, &pal, tr("Inline completion"), |ui, rows| {
+            rows.row(ui, &pal, tr("Suggest completions"), tr("After a pause in typing, ask the server how the code could continue and show the answer dimmed after the caret. Tab takes it in."), 44.0, |ui| {
+                widgets::toggle(ui, &pal, &mut ai.enabled);
+            });
+        });
+        group(ui, &pal, tr("Server"), |ui, rows| {
+            rows.row(ui, &pal, tr("Address"), tr("The base address of a server that answers completion requests - a local one on this machine, or a hosted one"), 220.0, |ui| {
+                TextField::new(&mut ai.endpoint).hint(ide_core::ai::DEFAULT_ENDPOINT).show(ui, &pal);
+            });
+            rows.row(ui, &pal, tr("Model"), tr("The name of the model the server completes with, the way the server knows it"), 220.0, |ui| {
+                TextField::new(&mut ai.model).hint(tr("the name the server knows")).show(ui, &pal);
+            });
+            rows.row(ui, &pal, tr("Access token"), tr("Only for servers that ask for one; a server on this machine usually needs none"), 220.0, |ui| {
+                TextField::new(&mut ai.api_key).password(true).show(ui, &pal);
+            });
+        });
+        ui.label(RichText::new(tr("Your code is sent to this address and nowhere else: with a server on this machine, nothing leaves the computer.")).color(pal.text_dim).size(12.0));
+    }
+
     /// The settings of the open project: what its tree, search and Go to File leave out.
     fn draw_project_page(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;

@@ -107,6 +107,8 @@ pub enum Icon {
     Database,
     /// A table of results.
     Table,
+    /// A small four-point star: the settings of the completion-model server.
+    Sparkle,
 }
 
 pub fn glyph(icon: Icon) -> Option<char> {
@@ -117,6 +119,7 @@ pub fn glyph(icon: Icon) -> Option<char> {
         Icon::FolderOpen => l::FOLDER_OPEN,
         Icon::File => l::FILE_TEXT,
         Icon::Lisp => return None,
+        Icon::Sparkle => return None,
         Icon::Play => l::PLAY,
         Icon::Stop => l::SQUARE,
         Icon::Restart => l::ROTATE_CW,
@@ -209,6 +212,16 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let r = Rect::from_center_size(rect.center(), Vec2::splat(size));
             painter.rect_filled(r, CornerRadius::same((size * 0.28) as u8), color.gamma_multiply(0.22));
             painter.text(r.center() + Vec2::new(0.0, size * 0.02), Align2::CENTER_CENTER, "\u{3bb}", egui::FontId::monospace(size * 0.82), color);
+        }
+        Icon::Sparkle => {
+            use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+            let c = rect.center();
+            let (ro, ri) = (size * 0.44, size * 0.14);
+            let pt = |r: f32, a: f32| c + Vec2::new(r * a.sin(), -r * a.cos());
+            for i in 0..4u32 {
+                let a = i as f32 * FRAC_PI_2;
+                painter.add(egui::Shape::convex_polygon(vec![pt(ro, a), pt(ri, a + FRAC_PI_4), pt(ro, a + FRAC_PI_2)], color, egui::Stroke::NONE));
+            }
         }
         _ => {
             if let Some(g) = glyph(icon) {

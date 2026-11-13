@@ -1531,4 +1531,18 @@ pub const RU: &[(&str, &str)] = &[
     ("into {}. Each download is checked against the SHA-256 its module names, and npm runs no scripts of the packages.", "в {}. Каждая загрузка сверяется с SHA-256, указанным в модуле, а npm не запускает скрипты пакетов."),
     ("Cannot remove {0}: {1}", "Не удалось удалить {0}: {1}"),
     ("there is no folder for the servers", "нет папки для серверов"),
+    // ---- the completion-model server (the AI page of the settings)
+    ("AI", "ИИ"),
+    ("Inline completion", "Дополнение от модели"),
+    ("Suggest completions", "Предлагать продолжения"),
+    ("After a pause in typing, ask the server how the code could continue and show the answer dimmed after the caret. Tab takes it in.", "После паузы при наборе спросить у сервера, как продолжить код, и показать ответ приглушённым текстом за курсором. Tab — вставить."),
+    ("Server", "Сервер"),
+    ("Address", "Адрес"),
+    ("The base address of a server that answers completion requests - a local one on this machine, or a hosted one", "Базовый адрес сервера, отвечающего на запросы дополнения, — локальный, на этом компьютере, или облачный"),
+    ("Model", "Модель"),
+    ("The name of the model the server completes with, the way the server knows it", "Имя модели, как его знает сервер"),
+    ("the name the server knows", "имя, известное серверу"),
+    ("Access token", "Токен доступа"),
+    ("Only for servers that ask for one; a server on this machine usually needs none", "Только для серверов, которые его требуют; локальному обычно не нужен"),
+    ("Your code is sent to this address and nowhere else: with a server on this machine, nothing leaves the computer.", "Код отправляется только на этот адрес: при локальном сервере ничего не покидает компьютер."),
 ];
