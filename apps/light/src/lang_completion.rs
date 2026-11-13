@@ -36,7 +36,7 @@ fn kind_of_class(class: Class) -> &'static str {
 }
 
 /// The identifiers of `text` that start with `low` (lower case), in the order they come, except the one ending at `caret`.
-fn identifiers(text: &str, low: &str, caret: usize, lang: &light_lang::Language) -> Vec<String> {
+pub(crate) fn identifiers(text: &str, low: &str, caret: usize, lang: &light_lang::Language) -> Vec<String> {
     let (lo, hi) = if text.len() > BIG_FILE {
         let a = caret.saturating_sub(100_000);
         let b = (caret + 100_000).min(text.len());

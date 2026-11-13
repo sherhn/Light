@@ -172,6 +172,8 @@ pub struct App {
     pub script: Option<crate::script::Script>,
     /// Longest frame seen so far (ms) and the worst offender's frame number, for freeze diagnostics.
     pub max_frame_ms: f32,
+    /// The inline suggestion of the completion-model server (see `ai_completion`).
+    pub ai: crate::ai_completion::AiState,
     pub find_rx: Option<mpsc::Receiver<(String, Vec<search::FileHit>)>>,
     /// The background jobs the status bar shows a progress bar for (indexing, search).
     pub progress: ProgressState,
@@ -276,6 +278,7 @@ impl App {
             make_run: None,
             script: None,
             max_frame_ms: 0.0,
+            ai: Default::default(),
             find_rx: None,
             progress: ProgressState::default(),
             frame_no: 0,
@@ -979,6 +982,7 @@ impl App {
         self.poll_lsp(ctx);
         self.poll_github();
         self.git_update_bases();
+        self.ai_tick(ctx);
 
         // external file changes (once a second)
         if self.now - self.last_disk_check > 1.0 {

@@ -154,6 +154,22 @@ impl App {
                         }
                     }
 
+                    // A suggestion the completion model shows after the caret: Tab takes it, Escape throws it away.
+                    if editor_on && !self.completion.active && self.ai_ghost_live() {
+                        let handled = match (key, modifiers.any()) {
+                            (Key::Tab, false) => self.ai_accept(),
+                            (Key::Escape, false) => {
+                                self.ai_dismiss();
+                                true
+                            }
+                            _ => false,
+                        };
+                        if handled {
+                            consume.push((modifiers, key));
+                            continue;
+                        }
+                    }
+
                     let Some(cmd) = self.keymap.lookup(&sc) else { continue };
                     // the shell of Linux takes every key (Escape for vim, Ctrl+R for its history...) but these
                     if self.term.shell_focused && !matches!(cmd.id, "view.terminal" | "app.exit" | "app.settings") {
@@ -165,6 +181,7 @@ impl App {
                             continue;
                         }
                         self.completion.active = false;
+                        self.ai_dismiss();
                         self.hint = None;
                         if self.find.open && !ctx.text_edit_focused() {
                             self.find.open = false;
@@ -503,6 +520,7 @@ impl App {
             }
             // ---- code
             "code.complete" => self.refresh_completion(true),
+            "code.ai_suggest" => self.ai_request_now(ctx),
             "code.quick_doc" => self.show_quick_doc(),
             "code.param_info" => self.show_param_info(),
             "code.expand_macro" => self.macroexpand_form(),

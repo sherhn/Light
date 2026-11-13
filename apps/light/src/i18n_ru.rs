@@ -259,6 +259,7 @@ pub const RU: &[(&str, &str)] = &[
     ("Move Caret to Matching Bracket", "К парной скобке"),
     ("Last Edit Location", "Место последнего изменения"),
     ("Basic Completion", "Автодополнение"),
+    ("Suggest Inline Completion", "Предложить продолжение"),
     ("Quick Documentation", "Краткая справка"),
     ("Parameter Info", "Информация о параметрах"),
     ("Reformat Code", "Форматировать код"),

@@ -157,6 +157,7 @@ cmds! {
     "nav.last_edit", "Last Edit Location", Navigate, ["Ctrl+Shift+Backspace"];
     // ---- Code
     "code.complete", "Basic Completion", Code, ["Ctrl+Space"];
+    "code.ai_suggest", "Suggest Inline Completion", Code, ["Alt+Slash"];
     "code.quick_doc", "Quick Documentation", Code, ["Ctrl+Q"];
     "code.param_info", "Parameter Info", Code, ["Ctrl+P"];
     "code.reformat", "Reformat Code", Code, ["Ctrl+Alt+L"];

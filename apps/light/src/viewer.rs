@@ -124,7 +124,7 @@ impl eframe::App for ViewerApp {
                 if ui.button(format!("{}: {}", tr("Matches"), found.len())).clicked() && let Some(&(start, end)) = found.iter().find(|(s, _)| *s > doc.ed.caret()).or(found.first()) {
                     doc.ed.select_range(start, end); doc.view.scroll_to_caret = true;
                 }
-                let cfg = ViewCfg { pal: &v.pal, font_size: v.settings.font_size, line_numbers: true, whitespace: false, rainbow: true, focused: false, markers: &[], find: &found, find_current: None, git_marks: &[], minimap: false, doc_id: doc.id, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[] };
+                let cfg = ViewCfg { pal: &v.pal, font_size: v.settings.font_size, line_numbers: true, whitespace: false, rainbow: true, focused: false, markers: &[], find: &found, find_current: None, git_marks: &[], minimap: false, doc_id: doc.id, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[], ghost: None };
                 editor_view::show(ui, &mut doc.ed, &mut doc.view, &mut doc.folds, &cfg);
                 if !v.ready {
                     v.ready = true; eprintln!("QUICK VIEW READY {} ms", v.started.elapsed().as_millis());

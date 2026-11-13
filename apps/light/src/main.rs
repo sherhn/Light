@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod ai_completion;
 mod app_updates;
 mod app_notes;
 mod app_transfer;

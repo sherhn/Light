@@ -112,6 +112,8 @@ pub struct ViewCfg<'a> {
     pub coverage: &'a [(usize, bool)],
     /// Blame: a label (when, who) and its colour for every line, shown left of the numbers; empty: none.
     pub annotations: &'a [(String, Color32)],
+    /// The completion suggested for the caret, drawn dimmed after it (Tab takes it in). None: nothing to suggest.
+    pub ghost: Option<&'a str>,
 }
 
 /// How a breakpoint is drawn next to its line number.
@@ -623,6 +625,32 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
         }
         out.caret_screen = Some(Pos2::new(caret_full.min.x, caret_full.max.y + 2.0));
 
+        // the suggestion of the completion model, dimmed, right after the caret: its first line, and how many more
+        // lines a Tab would bring in
+        if cfg.focused
+            && let Some(ghost) = cfg.ghost
+            && caret_rect.is_some()
+        {
+            let mut lines = ghost.split('\n');
+            let first = lines.next().unwrap_or("").replace('\t', "    ");
+            let extra = lines.count();
+            let mut shown = if first.is_empty() && extra > 0 { String::new() } else { first };
+            if extra > 0 {
+                if !shown.is_empty() {
+                    shown.push(' ');
+                }
+                shown.push_str(&format!("… +{extra}"));
+            }
+            if !shown.is_empty() {
+                let mut job = LayoutJob::default();
+                job.wrap.max_width = f32::INFINITY;
+                job.append(&shown, 0.0, egui::TextFormat { italics: true, ..egui::TextFormat::simple(font.clone(), pal.text_dim.gamma_multiply(0.65)) });
+                let galley = painter.layout_job(job);
+                let gy = caret_full.min.y - 2.0 + (lh - galley.size().y) / 2.0;
+                painter.with_clip_rect(text_rect).galley(Pos2::new(caret_full.max.x + 2.0, gy), galley, pal.plain);
+            }
+        }
+
         // ---------------------------------------------------------------- mouse
         let pos_to_offset = |p: Pos2, ed: &Editor| -> usize {
             let rel = p - origin;
@@ -996,7 +1024,7 @@ mod scrollbar_tests {
         let mut editor = Editor::new(&"x".repeat(500), lisp_syntax::Dialect::CommonLisp);
         let mut state = ViewState::default();
         let mut folds = HashSet::new();
-        let cfg = ViewCfg { pal: &pal, font_size: 14.0, line_numbers: true, whitespace: false, rainbow: false, focused: true, markers: &[], find: &[], find_current: None, git_marks: &[], minimap: false, doc_id: 0, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[] };
+        let cfg = ViewCfg { pal: &pal, font_size: 14.0, line_numbers: true, whitespace: false, rainbow: false, focused: true, markers: &[], find: &[], find_current: None, git_marks: &[], minimap: false, doc_id: 0, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[], ghost: None };
         let mut track = Pos2::ZERO;
         for frame in 0..6 {
             let position = track + Vec2::new(if frame >= 3 { 80.0 } else { 0.0 }, 0.0);
@@ -1061,7 +1089,7 @@ mod problem_tests {
         let mut editor = Editor::new(text, lisp_syntax::Dialect::CommonLisp);
         let mut state = ViewState::default();
         let mut folds = HashSet::new();
-        let cfg = ViewCfg { pal: &pal, font_size: 14.0, line_numbers: true, whitespace: false, rainbow: false, focused: true, markers, find: &[], find_current: None, git_marks: &[], minimap: false, doc_id: 0, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[] };
+        let cfg = ViewCfg { pal: &pal, font_size: 14.0, line_numbers: true, whitespace: false, rainbow: false, focused: true, markers, find: &[], find_current: None, git_marks: &[], minimap: false, doc_id: 0, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[], ghost: None };
         let (mut tint, mut underline) = (false, false);
         for _ in 0..2 {
             let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 200.0))), ..Default::default() }, |ui| {

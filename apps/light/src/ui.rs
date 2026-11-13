@@ -305,6 +305,7 @@ impl App {
         let coverage = self.coverage_lines(idx);
         let annotations = self.blame_annotations(idx);
         let editor_on = focused && self.editor_active(ctx);
+        let ghost = if editor_on { self.ai_ghost_text(idx) } else { None };
         let cfg = ViewCfg {
             pal: &self.pal,
             font_size: self.settings.font_size,
@@ -324,6 +325,7 @@ impl App {
             breakpoints: &breakpoints,
             coverage: &coverage,
             annotations: &annotations,
+            ghost: ghost.as_deref(),
         };
         let mut view = match (own_view, self.split.as_mut()) {
             (true, Some(sp)) => std::mem::take(&mut sp.view),
@@ -365,6 +367,7 @@ impl App {
         if out.clicked {
             self.editor_focus = true;
             self.completion.active = false;
+            self.ai_dismiss();
         }
         self.update_hover(ctx, idx, &out);
         if let Some(action) = out.context_action {
