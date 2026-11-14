@@ -18,7 +18,7 @@
   {"op": "wait", "what": "ai_ghost"},
   {"op": "key", "value": "Tab"},
   {"op": "assert_text", "value": ";; Multiplies the numbers.\n(defun mul (a b)\n    x * y\n}"},
-  {"op": "wait", "what": "file_contains", "path": "${AIDIR}/models/test-coder.gguf.requests", "value": "<|fim_prefix|>"},
+  {"op": "wait", "what": "file_contains", "path": "${AIDIR}/models/test-coder.gguf.requests", "value": "Code before the caret"},
 
   {"op": "log", "value": "stopped, started again, stopped: the server is the IDE's to run and to kill"},
   {"op": "ai_server_stop"},

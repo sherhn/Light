@@ -72,6 +72,17 @@ impl CustomTheme {
     }
 }
 
+/// How the model is asked for a continuation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AiMode {
+    /// The model is asked as an assistant with firm instructions to answer with the code only: what the usual
+    /// instruct models follow (and the shape hosted APIs keep).
+    #[default]
+    Chat,
+    /// A raw filled-in-the-middle prompt: for models trained for it (the base ones).
+    Fim,
+}
+
 /// Inline completion suggested by a completion-model server (see `ide_core::ai`). The server is any one speaking the
 /// OpenAI-compatible completions API - a local one on this machine, or a hosted one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +92,8 @@ pub struct AiCompletion {
     pub enabled: bool,
     /// Use the server the IDE downloaded and runs on this machine (the address and the model come from it).
     pub local: bool,
+    /// How the model is asked (see [`AiMode`]).
+    pub mode: AiMode,
     /// The base web address of the server; a fresh configuration points at the usual local address.
     pub endpoint: String,
     /// Access token for servers that ask for one; empty = no header.
@@ -91,7 +104,7 @@ pub struct AiCompletion {
 
 impl Default for AiCompletion {
     fn default() -> Self {
-        AiCompletion { enabled: false, local: false, endpoint: crate::ai::DEFAULT_ENDPOINT.to_string(), api_key: String::new(), model: String::new() }
+        AiCompletion { enabled: false, local: false, mode: AiMode::default(), endpoint: crate::ai::DEFAULT_ENDPOINT.to_string(), api_key: String::new(), model: String::new() }
     }
 }
 
@@ -554,7 +567,7 @@ mod tests {
         assert!(!s.ai_completion.enabled, "older files do not turn the suggestions on");
         assert!(!s.ai_completion.endpoint.is_empty());
         assert!(s.ai_completion.model.is_empty());
-        let s = Settings { ai_completion: AiCompletion { enabled: true, local: true, endpoint: "http://127.0.0.1:9/v1".into(), api_key: "k".into(), model: "m".into() }, ..Settings::default() };
+        let s = Settings { ai_completion: AiCompletion { enabled: true, local: true, mode: crate::settings::AiMode::Fim, endpoint: "http://127.0.0.1:9/v1".into(), api_key: "k".into(), model: "m".into() }, ..Settings::default() };
         s.save_to(&f).unwrap();
         assert_eq!(Settings::load_from(&f), s);
     }

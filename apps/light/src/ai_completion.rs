@@ -54,6 +54,8 @@ struct Job {
     endpoint: String,
     api_key: String,
     model: String,
+    /// How the model is asked (as an assistant, or filled in the middle).
+    mode: ide_core::settings::AiMode,
     prefix: String,
     suffix: String,
     /// The names the file uses that the project defines elsewhere: (name, file, 0-based line of the definition).
@@ -79,8 +81,23 @@ impl Job {
             }
             notes.push_str(&format!("// {}: {}\n", name, info.signature.replace('\n', " ")));
         }
-        let prompt = ai::fim_prompt(&ai::Prompt { notes: &notes, prefix: &self.prefix, suffix: &self.suffix });
-        ai::run(&ai::Query { endpoint: self.endpoint, api_key: self.api_key, model: self.model, prompt })
+        match self.mode {
+            ide_core::settings::AiMode::Fim => {
+                let prompt = ai::fim_prompt(&ai::Prompt { notes: &notes, prefix: &self.prefix, suffix: &self.suffix });
+                ai::run(&ai::Query { endpoint: self.endpoint, api_key: self.api_key, model: self.model, prompt })
+            }
+            ide_core::settings::AiMode::Chat => {
+                let query = ai::ChatQuery {
+                    endpoint: self.endpoint,
+                    api_key: self.api_key,
+                    model: self.model,
+                    system: ai::CHAT_SYSTEM.to_string(),
+                    user: ai::chat_user(&notes, &self.prefix, &self.suffix),
+                };
+                let answer = ai::run_chat(&query)?;
+                Ok(ai::strip_overlap(&self.prefix, &answer))
+            }
+        }
     }
 }
 
@@ -245,6 +262,7 @@ impl App {
             endpoint: self.ai_endpoint().unwrap_or_default(),
             api_key: cfg.api_key.clone(),
             model: cfg.model.clone(),
+            mode: cfg.mode,
             prefix: text[..caret].to_string(),
             suffix: text[caret..].to_string(),
             notes,

@@ -146,7 +146,7 @@ def run_one(script_path):
             ai_server = fake_ai.Server().start(tmp / "cfg" / "ai-request.json")
             config = tmp / "cfg"
             config.mkdir(exist_ok=True)
-            (config / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "endpoint": ai_server.url, "model": "test-model"}}), encoding="utf-8")
+            (config / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "mode": "Fim", "endpoint": ai_server.url, "model": "test-model"}}), encoding="utf-8")
             text = text.replace("${AI}", ai_server.url)
         text = text.replace("${GH_TOKEN}", fake_github.FAKE_TOKEN).replace("${PROJ}", fwd(proj)).replace("${SHOTS}", fwd(SHOTS)).replace("${NAME}", name).replace("${CFG}", fwd(tmp / "cfg")).replace("${SEP}", "\\\\" if os.name == "nt" else "/")
         if "@real_ai" in text:

@@ -3,7 +3,7 @@
 use crate::scrollbars::FadingScroll as _;
 use eframe::egui::{self, Align, Align2, CornerRadius, Key, Margin, Rect, RichText, Sense, Stroke, Vec2, pos2, vec2};
 use ide_core::commands;
-use ide_core::settings::{Language, Theme};
+use ide_core::settings::{AiMode, Language, Theme};
 
 use crate::app::App;
 use crate::fonts;
@@ -454,6 +454,15 @@ impl App {
         group(ui, &pal, tr("Inline completion"), |ui, rows| {
             rows.row(ui, &pal, tr("Suggest completions"), tr("After a pause in typing, ask the server how the code could continue and show the answer dimmed after the caret. Tab takes it in."), 44.0, |ui| {
                 widgets::toggle(ui, &pal, &mut self.settings.ai_completion.enabled);
+            });
+            rows.row(ui, &pal, tr("Prompt"), tr("The model is asked as an assistant with firm instructions to answer with code only (what the usual instruct models follow), or with a raw fill-in-the-middle prompt (for the models trained for it)"), 260.0, |ui| {
+                let cur = match self.settings.ai_completion.mode {
+                    AiMode::Chat => 0,
+                    AiMode::Fim => 1,
+                };
+                if let Some(i) = widgets::segmented(ui, &pal, &[tr("Assistant"), tr("Fill-in-the-middle")], cur) {
+                    self.settings.ai_completion.mode = [AiMode::Chat, AiMode::Fim][i];
+                }
             });
         });
         self.draw_ai_local(ui, &pal);

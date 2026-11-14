@@ -82,11 +82,22 @@ pub fn fim_prompt(prompt: &Prompt) -> String {
 /// The address the request goes to: `endpoint` with `/completions` appended (a trailing `/` is dropped first), unless
 /// it already ends with `/completions`.
 pub fn url(endpoint: &str) -> String {
+    format!("{}/completions", base_url(endpoint))
+}
+
+/// The address of the chat request: the same base, with `/chat/completions` (the shape nearly every server answers,
+/// and the one hosted APIs keep).
+pub fn chat_url(endpoint: &str) -> String {
+    format!("{}/chat/completions", base_url(endpoint))
+}
+
+/// The endpoint without its `/completions` tail (the base everything else hangs off).
+fn base_url(endpoint: &str) -> String {
     let base = endpoint.trim_end_matches('/');
     if base.ends_with("/completions") {
-        base.to_string()
+        base.strip_suffix("/completions").unwrap_or(base).to_string()
     } else {
-        format!("{base}/completions")
+        base.to_string()
     }
 }
 
@@ -103,30 +114,140 @@ pub fn body(query: &Query) -> String {
     .to_string()
 }
 
-/// The arguments of the `curl` that sends `query`; the body is read from `body_path`, and what `curl` prints is the
+/// One chat request: the strict instructions for the model and what it is asked about.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatQuery {
+    /// The base address, e.g. [`DEFAULT_ENDPOINT`]; `/chat/completions` is appended.
+    pub endpoint: String,
+    /// Access token for servers that ask for one; empty = no header.
+    pub api_key: String,
+    /// The name of the model the server completes with.
+    pub model: String,
+    /// The system message: what the model is and what it may answer.
+    pub system: String,
+    /// The user message: the text around the caret and the ask.
+    pub user: String,
+}
+
+/// The system message of a chat request: an instruct model that is told firmly what its job is stops explaining and
+/// starts completing (a raw filled-in-the-middle prompt with such a model often turns into a chat answer).
+pub const CHAT_SYSTEM: &str = "You are a code completion engine inside an editor. Predict the code that continues at the caret position. Reply with ONLY the code to insert at the caret: no explanations, no markdown, no code fences, and do not repeat code that is already written. Match the language, the indentation and the style of the surrounding code. Stop when the inserted code is complete.";
+
+/// The JSON body of a chat request.
+pub fn chat_body(query: &ChatQuery) -> String {
+    serde_json::json!({
+        "model": query.model,
+        "messages": [{"role": "system", "content": query.system}, {"role": "user", "content": query.user}],
+        "max_tokens": MAX_TOKENS,
+        "temperature": TEMPERATURE,
+        "stream": false,
+    })
+    .to_string()
+}
+
+/// The user message of a chat request: the signatures, the text around the caret (cut to the same limits as the
+/// filled-in-the-middle prompt), and the ask.
+pub fn chat_user(notes: &str, prefix: &str, suffix: &str) -> String {
+    let notes = head_chars(notes, NOTES_CHARS);
+    let prefix = tail_chars(prefix, PREFIX_CHARS);
+    let suffix = head_chars(suffix, SUFFIX_CHARS);
+    let mut m = String::with_capacity(notes.len() + prefix.len() + suffix.len() + 128);
+    if !notes.is_empty() {
+        m.push_str("Definitions from the project:\n");
+        m.push_str(notes.trim_end());
+        m.push_str("\n\n");
+    }
+    m.push_str("Code before the caret:\n");
+    m.push_str(prefix);
+    m.push_str("\n\nCode after the caret:\n");
+    if suffix.is_empty() {
+        m.push_str("(nothing)");
+    } else {
+        m.push_str(suffix);
+    }
+    m.push_str("\n\nWrite only the code to insert at the caret.");
+    m
+}
+
+/// The completion of a chat answer: `{"choices": [{"message": {"content": "..."}}]}`.
+pub fn parse_json_chat(body: &str) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(|_| "the answer is not JSON".to_string())?;
+    if let Some(e) = v.get("error") {
+        let msg = e.get("message").and_then(|m| m.as_str()).unwrap_or("unknown error");
+        return Err(format!("the server reported an error: {msg}"));
+    }
+    let text = v
+        .get("choices")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("message"))
+        .and_then(|m| m.get("content"))
+        .and_then(|t| t.as_str())
+        .ok_or("the answer has no completion")?;
+    Ok(clean_chat(text))
+}
+
+/// The code out of a chat answer. Models like to wrap the code in markdown fences (or to answer in prose with a
+/// fenced block inside): the first fenced block is taken whole, a plain answer is kept as it came.
+pub fn clean_chat(text: &str) -> String {
+    if let Some(i) = text.find("```") {
+        let rest = &text[i + 3..];
+        // the language token the fence may name is skipped with its line
+        let rest = match rest.find('\n') {
+            Some(j) => &rest[j + 1..],
+            None => rest,
+        };
+        return match rest.rfind("```") {
+            Some(e) => rest[..e].trim_end().to_string(),
+            None => rest.trim_end().to_string(),
+        };
+    }
+    // a plain answer: the echoed indent goes, a leading newline stays (the insertion may begin on the next line)
+    text.trim_start_matches([' ', '\t']).trim_end().to_string()
+}
+
+/// Remove the lines of the answer that merely repeat the tail of the text before the caret (models like to echo the
+/// last lines in the order they are written before continuing). The longest tail of up to four lines that the answer
+/// starts with goes away, empty lines in front of it with it.
+pub fn strip_overlap(prefix: &str, text: &str) -> String {
+    let prefix_lines: Vec<&str> = prefix.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let out: Vec<&str> = text.lines().collect();
+    let filled: Vec<usize> = (0..out.len()).filter(|&i| !out[i].trim().is_empty()).collect();
+    let mut strip = 0usize;
+    for k in (1..=4.min(prefix_lines.len()).min(filled.len())).rev() {
+        let start = prefix_lines.len() - k;
+        if (0..k).all(|i| prefix_lines[start + i] == out[filled[i]].trim()) {
+            strip = k;
+            break;
+        }
+    }
+    let cut = if strip > 0 { filled[strip - 1] + 1 } else { 0 };
+    out[cut.min(out.len())..].join("\n")
+}
+
+/// The arguments of the `curl` that sends to `url`; the body is read from `body_path`, and what `curl` prints is the
 /// response's body followed by a [`MARK`] line with the HTTP status.
-pub fn curl_args(query: &Query, body_path: &Path) -> Vec<String> {
+pub fn curl_args(url: &str, body_path: &Path, api_key: &str) -> Vec<String> {
     let mut args: Vec<String> = vec!["-sS".into(), format!("--max-time={TIMEOUT_SECS}"), "-X".into(), "POST".into()];
     args.extend(["-H".to_string(), "Content-Type: application/json".into()]);
-    if !query.api_key.is_empty() {
-        args.extend(["-H".to_string(), format!("Authorization: Bearer {}", query.api_key)]);
+    if !api_key.is_empty() {
+        args.extend(["-H".to_string(), format!("Authorization: Bearer {api_key}")]);
     }
     args.extend(["--data-binary".to_string(), format!("@{}", body_path.display())]);
     args.push("--write-out".into());
     args.push(format!("\n{MARK} %{{http_code}}\n"));
-    args.extend(["--url".to_string(), url(&query.endpoint)]);
+    args.extend(["--url".to_string(), url.to_string()]);
     args
 }
 
-/// Send the query and return the completion: runs `curl` on the calling thread, so call it from a worker. Hidden:
-/// a request comes after every pause in typing, and a console flashing with each one would drive anyone mad.
-pub fn run(query: &Query) -> Result<String, String> {
+/// Send a request and return what the server answered: runs `curl` on the calling thread, so call it from a worker.
+/// Hidden: a request comes after every pause in typing, and a console flashing with each one would drive anyone mad.
+fn send(url: &str, body_json: &str, api_key: &str, read: impl Fn(&str) -> Result<String, String>) -> Result<String, String> {
     let dir = std::env::temp_dir();
     let path: PathBuf = dir.join(format!("light-ai-{}-{}.json", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let result = (|| {
-        std::fs::write(&path, body(query)).map_err(|e| format!("the request body was not written: {e}"))?;
+        std::fs::write(&path, body_json).map_err(|e| format!("the request body was not written: {e}"))?;
         let mut cmd = std::process::Command::new("curl");
-        cmd.args(curl_args(query, &path));
+        cmd.args(curl_args(url, &path, api_key));
         no_window(&mut cmd);
         let out = cmd.output().map_err(|e| {
             let hint = if e.kind() == std::io::ErrorKind::NotFound { " (curl not found)" } else { "" };
@@ -136,10 +257,34 @@ pub fn run(query: &Query) -> Result<String, String> {
             let err = String::from_utf8_lossy(&out.stderr);
             return Err(if err.trim().is_empty() { format!("curl exited with {}", out.status) } else { err.trim().to_string() });
         }
-        parse_output(&String::from_utf8_lossy(&out.stdout))
+        let output = String::from_utf8_lossy(&out.stdout);
+        let output = output.replace("\r\n", "\n");
+        let Some(mark) = output.rfind(MARK) else {
+            return Err("curl printed no status".into());
+        };
+        let status: u16 = output[mark + MARK.len()..].split_whitespace().next().unwrap_or("0").parse().unwrap_or(0);
+        let rest = output[..mark].strip_suffix('\n').unwrap_or(&output[..mark]);
+        if !(200..300).contains(&status) {
+            let why = serde_json::from_str::<serde_json::Value>(rest)
+                .ok()
+                .and_then(|v| Some(v.get("error")?.get("message")?.as_str()?.to_string()))
+                .unwrap_or_else(|| rest.chars().take(200).collect());
+            return Err(format!("the server answered {status}: {why}"));
+        }
+        read(rest)
     })();
     let _ = std::fs::remove_file(&path);
     result
+}
+
+/// Send the filled-in-the-middle query and return the completion.
+pub fn run(query: &Query) -> Result<String, String> {
+    send(&url(&query.endpoint), &body(query), &query.api_key, parse_json)
+}
+
+/// Send the chat query and return the code to insert.
+pub fn run_chat(query: &ChatQuery) -> Result<String, String> {
+    send(&chat_url(&query.endpoint), &chat_body(query), &query.api_key, parse_json_chat)
 }
 
 /// Keep a helper process off the screen: a console would flash for every request (and every unpacking).
@@ -255,6 +400,55 @@ mod tests {
         assert_eq!(url("http://localhost:11434/v1"), "http://localhost:11434/v1/completions");
         assert_eq!(url("http://localhost:11434/v1/"), "http://localhost:11434/v1/completions");
         assert_eq!(url("http://localhost:11434/v1/completions"), "http://localhost:11434/v1/completions");
+        assert_eq!(chat_url("http://localhost:11434/v1"), "http://localhost:11434/v1/chat/completions");
+        assert_eq!(chat_url("http://localhost:11434/v1/completions"), "http://localhost:11434/v1/chat/completions");
+    }
+
+    #[test]
+    fn the_chat_body_carries_the_system_and_the_user_messages() {
+        let q = ChatQuery { endpoint: "http://x/v1".into(), api_key: String::new(), model: "m".into(), system: "s".into(), user: "u".into() };
+        let v: serde_json::Value = serde_json::from_str(&chat_body(&q)).unwrap();
+        assert_eq!(v["model"], "m");
+        assert_eq!(v["messages"][0]["role"], "system");
+        assert_eq!(v["messages"][0]["content"], "s");
+        assert_eq!(v["messages"][1]["role"], "user");
+        assert_eq!(v["messages"][1]["content"], "u");
+        assert_eq!(v["max_tokens"], MAX_TOKENS);
+    }
+
+    #[test]
+    fn a_chat_answer_is_read_out_of_the_message() {
+        let out = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"    return 42\"}}]}\n\n@@light-ai@@ 200\n";
+        assert_eq!(parse_output(out).unwrap_err(), "the answer has no completion", "the completions reader does not fit a chat answer");
+        assert_eq!(parse_json_chat("{\"choices\":[{\"message\":{\"content\":\"  x  \"}}]}").unwrap(), "x");
+    }
+
+    #[test]
+    fn the_code_is_taken_out_of_markdown_fences() {
+        assert_eq!(clean_chat("```python\n    return 42\n```"), "    return 42");
+        assert_eq!(clean_chat("Here is the fix:\n```py\ncode\n```"), "code");
+        assert_eq!(clean_chat("```python\ncode"), "code", "an answer cut in the middle still gives its code");
+        assert_eq!(clean_chat("plain\nlines"), "plain\nlines");
+        assert_eq!(clean_chat("\n    body;\n"), "\n    body;", "a leading newline stays, the echoed indent goes");
+    }
+
+    #[test]
+    fn the_chat_user_message_names_the_parts_and_the_ask() {
+        let m = chat_user("// sig\n", "before\n", "after");
+        assert!(m.starts_with("Definitions from the project:\n// sig\n\nCode before the caret:\nbefore\n\n\nCode after the caret:\nafter\n\nWrite only the code to insert at the caret."), "{m}");
+        let m = chat_user("", "before\n", "");
+        assert!(!m.contains("Definitions from the project"), "no notes, no section");
+        assert!(m.contains("Code after the caret:\n(nothing)"), "{m}");
+    }
+
+    #[test]
+    fn the_echoed_tail_of_the_prefix_is_cut_from_the_answer() {
+        let prefix = "import math\n\ndef mul(a, b):\n";
+        assert_eq!(strip_overlap(prefix, "    return a * b"), "    return a * b");
+        assert_eq!(strip_overlap(prefix, "def mul(a, b):\n    return a * b"), "    return a * b");
+        assert_eq!(strip_overlap(prefix, "\ndef mul(a, b):\n    return a * b"), "    return a * b");
+        let longer = "def a():\n    pass\n\ndef b():\n";
+        assert_eq!(strip_overlap(longer, "def a():\n    pass\n\ndef b():\n    return 1"), "    return 1");
     }
 
     #[test]
@@ -270,15 +464,13 @@ mod tests {
 
     #[test]
     fn the_curl_arguments_post_the_body_and_name_the_url() {
-        let q = Query { endpoint: "http://x/v1".into(), api_key: "k".into(), model: "m".into(), prompt: "p".into() };
-        let a = curl_args(&q, Path::new("/tmp/b.json"));
+        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "k");
         assert!(a.contains(&"POST".to_string()));
         assert!(a.iter().any(|s| s == "Authorization: Bearer k"));
         assert!(a.iter().any(|s| s.contains(MARK)));
         assert!(a.iter().any(|s| s.contains("/tmp/b.json")));
         assert!(a.last().unwrap().starts_with("http://x/v1/completions"));
-        let q = Query { api_key: String::new(), ..q };
-        let a = curl_args(&q, Path::new("/tmp/b.json"));
+        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "");
         assert!(!a.iter().any(|s| s.contains("Authorization")));
     }
 
