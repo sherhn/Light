@@ -485,7 +485,7 @@ impl App {
                     if installing.as_deref() == Some(id.as_str()) {
                         let fraction = self.ai_server.installing.as_ref().and_then(|j| j.progress.lock().ok().and_then(|p| p.fraction));
                         if let Some(f) = fraction {
-                            let _ = widgets::progress_bar_opt(ui, pal, Some(f), 110.0);
+                            widgets::progress_bar_opt(ui, pal, Some(f), 110.0);
                             ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(pal.text_dim));
                         } else {
                             ui.label(RichText::new(tr("Downloading...")).size(12.5).color(pal.text_dim));
