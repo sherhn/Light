@@ -131,7 +131,7 @@ pub struct ChatQuery {
 
 /// The system message of a chat request: an instruct model that is told firmly what its job is stops explaining and
 /// starts completing (a raw filled-in-the-middle prompt with such a model often turns into a chat answer).
-pub const CHAT_SYSTEM: &str = "You are a code completion engine inside an editor. Predict the code that continues at the caret position. Reply with ONLY the code to insert at the caret: no explanations, no markdown, no code fences, and do not repeat code that is already written. Match the language, the indentation and the style of the surrounding code. Stop when the inserted code is complete.";
+pub const CHAT_SYSTEM: &str = "You are a code completion engine inside an editor. Predict the code that continues at the <CURSOR> marker. Reply with ONLY the code to insert at the marker: no explanations, no markdown, no code fences, and do not repeat code that is already written. Match the language, the indentation and the style of the surrounding code. Stop when the inserted code is complete.";
 
 /// The JSON body of a chat request.
 pub fn chat_body(query: &ChatQuery) -> String {
@@ -145,27 +145,24 @@ pub fn chat_body(query: &ChatQuery) -> String {
     .to_string()
 }
 
-/// The user message of a chat request: the signatures, the text around the caret (cut to the same limits as the
-/// filled-in-the-middle prompt), and the ask.
+/// The user message of a chat request: the signatures, then the code with the caret marked `<CURSOR>` (cut to the
+/// same limits as the filled-in-the-middle prompt), and the ask. No placeholders anywhere: a model repeats whatever
+/// odd token it is shown, so the message only ever contains real code and the marker.
 pub fn chat_user(notes: &str, prefix: &str, suffix: &str) -> String {
     let notes = head_chars(notes, NOTES_CHARS);
     let prefix = tail_chars(prefix, PREFIX_CHARS);
     let suffix = head_chars(suffix, SUFFIX_CHARS);
-    let mut m = String::with_capacity(notes.len() + prefix.len() + suffix.len() + 128);
+    let mut m = String::with_capacity(notes.len() + prefix.len() + suffix.len() + 96);
     if !notes.is_empty() {
         m.push_str("Definitions from the project:\n");
         m.push_str(notes.trim_end());
         m.push_str("\n\n");
     }
-    m.push_str("Code before the caret:\n");
+    m.push_str("Code (the caret is marked with <CURSOR>):\n");
     m.push_str(prefix);
-    m.push_str("\n\nCode after the caret:\n");
-    if suffix.is_empty() {
-        m.push_str("(nothing)");
-    } else {
-        m.push_str(suffix);
-    }
-    m.push_str("\n\nWrite only the code to insert at the caret.");
+    m.push_str("<CURSOR>");
+    m.push_str(suffix);
+    m.push_str("\n\nWrite only the code to insert at the <CURSOR> marker.");
     m
 }
 
@@ -187,22 +184,31 @@ pub fn parse_json_chat(body: &str) -> Result<String, String> {
 }
 
 /// The code out of a chat answer. Models like to wrap the code in markdown fences (or to answer in prose with a
-/// fenced block inside): the first fenced block is taken whole, a plain answer is kept as it came.
+/// fenced block inside): the first fenced block is taken whole, a plain answer is kept as it came. A line that
+/// carries the `<CURSOR>` marker never lands in the text, whatever the model echoed back.
 pub fn clean_chat(text: &str) -> String {
-    if let Some(i) = text.find("```") {
+    // a fenced block is verbatim code: its indentation is kept; a plain answer loses the echoed indent (a leading
+    // newline stays: the insertion may begin on the next line)
+    let (text, fenced) = if let Some(i) = text.find("```") {
         let rest = &text[i + 3..];
         // the language token the fence may name is skipped with its line
         let rest = match rest.find('\n') {
             Some(j) => &rest[j + 1..],
             None => rest,
         };
-        return match rest.rfind("```") {
-            Some(e) => rest[..e].trim_end().to_string(),
-            None => rest.trim_end().to_string(),
-        };
+        (match rest.rfind("```") {
+            Some(e) => &rest[..e],
+            None => rest,
+        }, true)
+    } else {
+        (text, false)
+    };
+    let text = text.lines().filter(|l| !l.contains("<CURSOR>")).collect::<Vec<_>>().join("\n");
+    if fenced {
+        text.trim_end().to_string()
+    } else {
+        text.trim_start_matches([' ', '\t']).trim_end().to_string()
     }
-    // a plain answer: the echoed indent goes, a leading newline stays (the insertion may begin on the next line)
-    text.trim_start_matches([' ', '\t']).trim_end().to_string()
 }
 
 /// Remove the lines of the answer that merely repeat the tail of the text before the caret (models like to echo the
@@ -430,15 +436,17 @@ mod tests {
         assert_eq!(clean_chat("```python\ncode"), "code", "an answer cut in the middle still gives its code");
         assert_eq!(clean_chat("plain\nlines"), "plain\nlines");
         assert_eq!(clean_chat("\n    body;\n"), "\n    body;", "a leading newline stays, the echoed indent goes");
+        assert_eq!(clean_chat("(nothing)\n<CURSOR>"), "(nothing)", "the marker line never lands in the text");
+        assert_eq!(clean_chat("```py\n<CURSOR>\n```"), "", "a marker line inside a fence goes too");
     }
 
     #[test]
-    fn the_chat_user_message_names_the_parts_and_the_ask() {
+    fn the_chat_user_message_marks_the_caret_and_never_placesholders() {
         let m = chat_user("// sig\n", "before\n", "after");
-        assert!(m.starts_with("Definitions from the project:\n// sig\n\nCode before the caret:\nbefore\n\n\nCode after the caret:\nafter\n\nWrite only the code to insert at the caret."), "{m}");
+        assert!(m.starts_with("Definitions from the project:\n// sig\n\nCode (the caret is marked with <CURSOR>):\nbefore\n<CURSOR>after\n\nWrite only the code to insert at the <CURSOR> marker."), "{m}");
         let m = chat_user("", "before\n", "");
         assert!(!m.contains("Definitions from the project"), "no notes, no section");
-        assert!(m.contains("Code after the caret:\n(nothing)"), "{m}");
+        assert!(m.contains("before\n<CURSOR>\n\nWrite only the code"), "no placeholder for an empty suffix: {m}");
     }
 
     #[test]
