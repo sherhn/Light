@@ -149,6 +149,9 @@ def run_one(script_path):
             (config / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "endpoint": ai_server.url, "model": "test-model"}}), encoding="utf-8")
             text = text.replace("${AI}", ai_server.url)
         text = text.replace("${GH_TOKEN}", fake_github.FAKE_TOKEN).replace("${PROJ}", fwd(proj)).replace("${SHOTS}", fwd(SHOTS)).replace("${NAME}", name).replace("${CFG}", fwd(tmp / "cfg")).replace("${SEP}", "\\\\" if os.name == "nt" else "/")
+        if "@real_ai" in text and not os.environ.get("LIGHT_E2E_REAL_AI"):
+            # the real catalog downloads gigabytes and needs a GPU: only run when it is asked for
+            return name, True, "skipped: LIGHT_E2E_REAL_AI is not set", 0.0
         if "@needs_python" in text and not (shutil.which("py") or shutil.which("python3")):
             # a real interpreter is what the script checks files with
             return name, True, "skipped: no Python on this machine", 0.0

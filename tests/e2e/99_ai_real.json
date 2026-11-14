@@ -1,0 +1,21 @@
+[
+  {"op": "log", "value": "@real_ai: the real catalog - the engine and the model are downloaded from their official sources, the server runs on this machine and answers"},
+  {"op": "open_project", "path": "${PROJ}"},
+  {"op": "wait", "what": "index"},
+  {"op": "open", "path": "${PROJ}/src/scratch.lisp"},
+  {"op": "frames", "value": 4},
+  {"op": "ai_install", "value": "qwen2.5-coder-3b"},
+  {"op": "wait", "what": "ai_installed", "value": "qwen2.5-coder-3b", "timeout": 3600},
+  {"op": "ai_server_start", "value": "qwen2.5-coder-3b"},
+  {"op": "wait", "what": "ai_server_ready", "timeout": 600},
+  {"op": "set_text", "value": ";; Adds the numbers.\n(defun add (a b)"},
+  {"op": "caret", "line": 2, "col": 17},
+  {"op": "key", "value": "Alt+Slash"},
+  {"op": "wait", "what": "ai_ghost", "timeout": 300},
+  {"op": "screenshot", "path": "${SHOTS}/${NAME}_real.png"},
+  {"op": "key", "value": "Tab"},
+  {"op": "frames", "value": 4},
+  {"op": "ai_server_stop"},
+  {"op": "wait", "what": "ai_server_stopped"},
+  {"op": "quit"}
+]
