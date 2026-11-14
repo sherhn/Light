@@ -118,13 +118,17 @@ pub fn curl_args(query: &Query, body_path: &Path) -> Vec<String> {
     args
 }
 
-/// Send the query and return the completion: runs `curl` on the calling thread, so call it from a worker.
+/// Send the query and return the completion: runs `curl` on the calling thread, so call it from a worker. Hidden:
+/// a request comes after every pause in typing, and a console flashing with each one would drive anyone mad.
 pub fn run(query: &Query) -> Result<String, String> {
     let dir = std::env::temp_dir();
     let path: PathBuf = dir.join(format!("light-ai-{}-{}.json", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let result = (|| {
         std::fs::write(&path, body(query)).map_err(|e| format!("the request body was not written: {e}"))?;
-        let out = std::process::Command::new("curl").args(curl_args(query, &path)).output().map_err(|e| {
+        let mut cmd = std::process::Command::new("curl");
+        cmd.args(curl_args(query, &path));
+        no_window(&mut cmd);
+        let out = cmd.output().map_err(|e| {
             let hint = if e.kind() == std::io::ErrorKind::NotFound { " (curl not found)" } else { "" };
             format!("curl could not start{hint}: {e}")
         })?;
@@ -136,6 +140,17 @@ pub fn run(query: &Query) -> Result<String, String> {
     })();
     let _ = std::fs::remove_file(&path);
     result
+}
+
+/// Keep a helper process off the screen: a console would flash for every request (and every unpacking).
+fn no_window(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
 }
 
 /// Split what `curl` printed into the status and the body and read the completion out of the body.
