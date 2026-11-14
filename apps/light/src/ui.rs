@@ -194,6 +194,7 @@ impl eframe::App for App {
             h.kill();
         }
         self.stop_other_runs();
+        self.ai_server_shut_down();
         self.start_update_after_exit();
     }
 }

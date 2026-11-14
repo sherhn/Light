@@ -447,27 +447,93 @@ pub(crate) fn hidden_lines(text: &str) -> Vec<String> {
 }
 
 impl App {
-    /// The page of the completion-model server: that it does, where it is and what it is called.
+    /// The page of the completion-model server: that it does, where it is and what it is called, and the setup the
+    /// IDE can download and run on this machine.
     fn draw_ai_settings(&mut self, ui: &mut egui::Ui) {
         let pal = self.pal;
-        let ai = &mut self.settings.ai_completion;
         group(ui, &pal, tr("Inline completion"), |ui, rows| {
             rows.row(ui, &pal, tr("Suggest completions"), tr("After a pause in typing, ask the server how the code could continue and show the answer dimmed after the caret. Tab takes it in."), 44.0, |ui| {
-                widgets::toggle(ui, &pal, &mut ai.enabled);
+                widgets::toggle(ui, &pal, &mut self.settings.ai_completion.enabled);
             });
         });
+        self.draw_ai_local(ui, &pal);
         group(ui, &pal, tr("Server"), |ui, rows| {
-            rows.row(ui, &pal, tr("Address"), tr("The base address of a server that answers completion requests - a local one on this machine, or a hosted one"), 220.0, |ui| {
-                TextField::new(&mut ai.endpoint).hint(ide_core::ai::DEFAULT_ENDPOINT).show(ui, &pal);
+            rows.row(ui, &pal, tr("Address"), tr("The base address of a server that answers completion requests - a hosted one, or a local one not run by the IDE"), 220.0, |ui| {
+                TextField::new(&mut self.settings.ai_completion.endpoint).hint(ide_core::ai::DEFAULT_ENDPOINT).show(ui, &pal);
             });
             rows.row(ui, &pal, tr("Model"), tr("The name of the model the server completes with, the way the server knows it"), 220.0, |ui| {
-                TextField::new(&mut ai.model).hint(tr("the name the server knows")).show(ui, &pal);
+                TextField::new(&mut self.settings.ai_completion.model).hint(tr("the name the server knows")).show(ui, &pal);
             });
             rows.row(ui, &pal, tr("Access token"), tr("Only for servers that ask for one; a server on this machine usually needs none"), 220.0, |ui| {
-                TextField::new(&mut ai.api_key).password(true).show(ui, &pal);
+                TextField::new(&mut self.settings.ai_completion.api_key).password(true).show(ui, &pal);
             });
         });
         ui.label(RichText::new(tr("Your code is sent to this address and nowhere else: with a server on this machine, nothing leaves the computer.")).color(pal.text_dim).size(12.0));
+    }
+
+    /// The setups of the catalog and the server the IDE runs for one of them.
+    fn draw_ai_local(&mut self, ui: &mut egui::Ui, pal: &Palette) {
+        let installing = self.ai_server.installing.as_ref().map(|j| j.id.clone());
+        group(ui, pal, tr("On this machine"), |ui, rows| {
+            for entry in ide_core::ai_local::catalog().models.iter() {
+                let (id, name) = (entry.id.clone(), entry.name.clone());
+                let installed = self.ai_setup_installed(&id);
+                let runs_this = self.ai_server_running() && self.settings.ai_completion.model == id;
+                let title = format!("{name} · {} · {}", entry.params, entry.quant);
+                let desc = format!("{} · {} · {}", ide_core::ai_local::human_bytes(entry.file.size), entry.license, entry.homepage);
+                rows.row(ui, pal, &title, &desc, 150.0, |ui| {
+                    if installing.as_deref() == Some(id.as_str()) {
+                        let fraction = self.ai_server.installing.as_ref().and_then(|j| j.progress.lock().ok().and_then(|p| p.fraction));
+                        if let Some(f) = fraction {
+                            let _ = widgets::progress_bar_opt(ui, pal, Some(f), 110.0);
+                            ui.label(RichText::new(format!("{:.0}%", f * 100.0)).size(12.0).color(pal.text_dim));
+                        } else {
+                            ui.label(RichText::new(tr("Downloading...")).size(12.5).color(pal.text_dim));
+                        }
+                        if widgets::secondary_button(ui, pal, tr("Cancel")).clicked() {
+                            self.ai_install_cancel();
+                        }
+                    } else if installed {
+                        if runs_this {
+                            if widgets::secondary_button(ui, pal, tr("Stop")).clicked() {
+                                self.ai_server_stop();
+                            }
+                        } else if widgets::secondary_button(ui, pal, tr("Run")).clicked() {
+                            self.ai_server_start(&id);
+                        }
+                        if widgets::icon_button(ui, pal, Icon::Trash, 28.0, pal.text_dim, tr("Remove the model")).clicked() {
+                            self.ai_setup_remove(&id);
+                        }
+                    } else if widgets::secondary_button(ui, pal, tr("Download")).clicked() {
+                        self.ai_ask_install(&id);
+                    }
+                });
+            }
+        });
+        group(ui, pal, tr("Local server"), |ui, rows| {
+            rows.row(ui, pal, tr("Use the local server"), tr("The suggestions go to the server Light downloaded and runs on this machine; the address and the model follow it"), 44.0, |ui| {
+                widgets::toggle(ui, pal, &mut self.settings.ai_completion.local);
+            });
+        });
+        // how the server is doing
+        if let Some(s) = self.ai_server.server.as_ref() {
+            let (text, color) = if s.handle.is_running() && s.ready {
+                (i18n::fmt("The server answers on 127.0.0.1:{0}", &[&s.port.to_string()]), pal.ok)
+            } else if s.handle.is_running() {
+                (tr("The server is starting...").to_string(), pal.text_dim)
+            } else {
+                (tr("The server has stopped").to_string(), pal.text_dim)
+            };
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                ui.painter().circle_filled(pos2(ui.cursor().min.x + 5.0, ui.cursor().min.y + 8.0), 3.5, color);
+                ui.label(RichText::new(text).size(12.5).color(pal.text_dim));
+            });
+            if let Some(failed) = &s.failed {
+                ui.add_space(4.0);
+                ui.label(RichText::new(failed).size(11.5).color(pal.error).monospace());
+            }
+        }
     }
 
     /// The settings of the open project: what its tree, search and Go to File leave out.

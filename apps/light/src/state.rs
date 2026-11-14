@@ -440,6 +440,8 @@ pub enum ConfirmKind {
     PartialRename,
     /// Light downloads and installs the language server the banner offers.
     InstallServer,
+    /// Download the completion setup (an engine and a model) the AI page of the settings offers: its catalog id.
+    AiSetup(String),
 }
 
 /// Messages from the background clone thread.

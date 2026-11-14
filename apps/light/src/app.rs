@@ -174,6 +174,8 @@ pub struct App {
     pub max_frame_ms: f32,
     /// The inline suggestion of the completion-model server (see `ai_completion`).
     pub ai: crate::ai_completion::AiState,
+    /// The completion setup downloaded from the catalog and the server run for it (see `ai_local`).
+    pub ai_server: crate::ai_local::AiServerState,
     pub find_rx: Option<mpsc::Receiver<(String, Vec<search::FileHit>)>>,
     /// The background jobs the status bar shows a progress bar for (indexing, search).
     pub progress: ProgressState,
@@ -279,6 +281,7 @@ impl App {
             script: None,
             max_frame_ms: 0.0,
             ai: Default::default(),
+            ai_server: Default::default(),
             find_rx: None,
             progress: ProgressState::default(),
             frame_no: 0,
@@ -983,6 +986,7 @@ impl App {
         self.poll_github();
         self.git_update_bases();
         self.ai_tick(ctx);
+        self.poll_ai_server(ctx);
 
         // external file changes (once a second)
         if self.now - self.last_disk_check > 1.0 {
@@ -2008,6 +2012,7 @@ impl App {
     pub fn exit_clean(&mut self) {
         self.stop_debug();
         self.stop_services();
+        self.ai_server_shut_down();
         self.save_settings();
         if let Some(s) = self.repl.session.take() {
             s.kill();

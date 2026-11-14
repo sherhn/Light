@@ -189,10 +189,14 @@ impl App {
         self.ai.asked = self.ai.seen;
     }
 
-    /// Nothing in the way of a request: the server is set up, the editor has the keyboard, nothing is selected.
+    /// Nothing in the way of a request: there is an address to ask (the local server when it runs), the editor has
+    /// the keyboard, nothing is selected.
     fn ai_may_ask(&self, ctx: &Context) -> bool {
+        if self.ai_endpoint().is_none() {
+            return false;
+        }
         let cfg = &self.settings.ai_completion;
-        if cfg.endpoint.is_empty() || cfg.model.is_empty() {
+        if !cfg.local && (cfg.endpoint.is_empty() || cfg.model.is_empty()) {
             return false;
         }
         if self.completion.active || !self.editor_active(ctx) {
@@ -238,7 +242,7 @@ impl App {
             doc: d.id,
             rev: d.ed.revision(),
             caret,
-            endpoint: cfg.endpoint.clone(),
+            endpoint: self.ai_endpoint().unwrap_or_default(),
             api_key: cfg.api_key.clone(),
             model: cfg.model.clone(),
             prefix: text[..caret].to_string(),

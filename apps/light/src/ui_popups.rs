@@ -780,6 +780,7 @@ impl App {
                                 ConfirmKind::RemoveContainer(_) => tr("Remove"),
                                 ConfirmKind::PartialRename => tr("Rename Anyway"),
                                 ConfirmKind::InstallServer => tr("Install"),
+                                ConfirmKind::AiSetup(_) => tr("Download"),
                             };
                             let danger = matches!(kind, ConfirmKind::RemoveContainer(_) | ConfirmKind::Delete(_) | ConfirmKind::Rollback(_) | ConfirmKind::RestoreLocal(_) | ConfirmKind::RestoreLocalFile(..) | ConfirmKind::DeleteLocal(_) | ConfirmKind::PartialRename);
                             let galley = ui.painter().layout_no_wrap(main_label.to_string(), fonts::semibold(13.5), pal.text_on_accent);
@@ -846,6 +847,7 @@ impl App {
                             ConfirmKind::DeleteLocal(id) => self.local_delete(id),
                             ConfirmKind::PartialRename => self.accept_partial_rename(),
                             ConfirmKind::InstallServer => self.lsp_install(),
+                            ConfirmKind::AiSetup(id) => self.ai_install(&id),
                         }
                     }
                 }
