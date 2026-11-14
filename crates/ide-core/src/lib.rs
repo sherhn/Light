@@ -1,6 +1,7 @@
 //! UI independent core of the IDE: editor model, command registry, project model and search.
 
 pub mod ai;
+pub mod ai_local;
 pub mod changes;
 pub mod build;
 pub mod bundle;

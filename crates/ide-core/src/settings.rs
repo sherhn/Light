@@ -79,6 +79,8 @@ impl CustomTheme {
 pub struct AiCompletion {
     /// The suggestions are asked for only when this is on.
     pub enabled: bool,
+    /// Use the server the IDE downloaded and runs on this machine (the address and the model come from it).
+    pub local: bool,
     /// The base web address of the server; a fresh configuration points at the usual local address.
     pub endpoint: String,
     /// Access token for servers that ask for one; empty = no header.
@@ -89,7 +91,7 @@ pub struct AiCompletion {
 
 impl Default for AiCompletion {
     fn default() -> Self {
-        AiCompletion { enabled: false, endpoint: crate::ai::DEFAULT_ENDPOINT.to_string(), api_key: String::new(), model: String::new() }
+        AiCompletion { enabled: false, local: false, endpoint: crate::ai::DEFAULT_ENDPOINT.to_string(), api_key: String::new(), model: String::new() }
     }
 }
 
@@ -552,7 +554,7 @@ mod tests {
         assert!(!s.ai_completion.enabled, "older files do not turn the suggestions on");
         assert!(!s.ai_completion.endpoint.is_empty());
         assert!(s.ai_completion.model.is_empty());
-        let s = Settings { ai_completion: AiCompletion { enabled: true, endpoint: "http://127.0.0.1:9/v1".into(), api_key: "k".into(), model: "m".into() }, ..Settings::default() };
+        let s = Settings { ai_completion: AiCompletion { enabled: true, local: true, endpoint: "http://127.0.0.1:9/v1".into(), api_key: "k".into(), model: "m".into() }, ..Settings::default() };
         s.save_to(&f).unwrap();
         assert_eq!(Settings::load_from(&f), s);
     }
