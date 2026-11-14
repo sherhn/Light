@@ -176,6 +176,8 @@ pub struct App {
     pub ai: crate::ai_completion::AiState,
     /// The completion setup downloaded from the catalog and the server run for it (see `ai_local`).
     pub ai_server: crate::ai_local::AiServerState,
+    /// The conversation with the model (the Chat tool window).
+    pub chat: crate::chat::ChatState,
     pub find_rx: Option<mpsc::Receiver<(String, Vec<search::FileHit>)>>,
     /// The background jobs the status bar shows a progress bar for (indexing, search).
     pub progress: ProgressState,
@@ -282,6 +284,7 @@ impl App {
             max_frame_ms: 0.0,
             ai: Default::default(),
             ai_server: Default::default(),
+            chat: Default::default(),
             find_rx: None,
             progress: ProgressState::default(),
             frame_no: 0,
@@ -987,6 +990,7 @@ impl App {
         self.git_update_bases();
         self.ai_tick(ctx);
         self.poll_ai_server(ctx);
+        self.poll_chat(ctx);
 
         // external file changes (once a second)
         if self.now - self.last_disk_check > 1.0 {

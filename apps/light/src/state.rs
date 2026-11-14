@@ -43,6 +43,8 @@ pub enum BottomTool {
     /// What runs: the Run tabs still going and the containers of Docker.
     Services,
     Profiler,
+    /// The conversation with the completion model.
+    Chat,
 }
 
 /// The editor area divided into two panes. The focused pane shows `docs[active]`; the other one shows the

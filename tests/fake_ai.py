@@ -14,7 +14,14 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length).decode("utf-8", "replace")) if length else {}
-        data = json.dumps({"choices": [{"text": COMPLETION, "message": {"role": "assistant", "content": COMPLETION}}]}).encode()
+        answer = COMPLETION
+        if "messages" in body:
+            # a chat request: with no history the last ask is echoed; when the conversation comes back in,
+            # the first ask of it is echoed, which only works if the history really rides along
+            msgs = body["messages"]
+            asks = [m["content"] for m in msgs if m.get("role") == "user"]
+            answer = asks[0] if len(asks) > 1 else (asks[-1] if asks else COMPLETION)
+        data = json.dumps({"choices": [{"text": answer, "message": {"role": "assistant", "content": answer}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))

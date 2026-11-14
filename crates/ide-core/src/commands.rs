@@ -252,6 +252,7 @@ cmds! {
     "git.init", "Create Git Repository", Git, [];
     "git.stage_file", "Add File to Git", Git, [];
     "view.git", "Git", View, ["Alt+9"];
+    "view.chat", "Chat with the Model", View, [];
     "view.commit", "Commit", View, ["Alt+0"];
     "view.split_right", "Split Right", View, [];
     "view.split_down", "Split Down", View, [];

@@ -27,6 +27,9 @@ const MAX_TOKENS: u32 = 200;
 
 const TEMPERATURE: f32 = 0.2;
 
+/// Seconds a chat answer may take: a conversation is waited for, not abandoned (a small model on a CPU is slow).
+pub const CHAT_TIMEOUT_SECS: u64 = 300;
+
 /// The characters of the text before the caret that go into the prompt (the part closest to the caret is kept).
 const PREFIX_CHARS: usize = 12_000;
 
@@ -114,7 +117,7 @@ pub fn body(query: &Query) -> String {
     .to_string()
 }
 
-/// One chat request: the strict instructions for the model and what it is asked about.
+/// One chat request: the whole conversation, from the system message to the last ask.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatQuery {
     /// The base address, e.g. [`DEFAULT_ENDPOINT`]; `/chat/completions` is appended.
@@ -123,21 +126,35 @@ pub struct ChatQuery {
     pub api_key: String,
     /// The name of the model the server completes with.
     pub model: String,
-    /// The system message: what the model is and what it may answer.
-    pub system: String,
-    /// The user message: the text around the caret and the ask.
-    pub user: String,
+    /// (role, content) pairs, `"system"` first, then the conversation in order.
+    pub messages: Vec<(String, String)>,
+}
+
+impl ChatQuery {
+    /// A two-message request: the system message and the ask.
+    pub fn of_two(endpoint: String, api_key: String, model: String, system: String, user: String) -> ChatQuery {
+        ChatQuery { endpoint, api_key, model, messages: vec![("system".into(), system), ("user".into(), user)] }
+    }
 }
 
 /// The system message of a chat request: an instruct model that is told firmly what its job is stops explaining and
 /// starts completing (a raw filled-in-the-middle prompt with such a model often turns into a chat answer).
 pub const CHAT_SYSTEM: &str = "You are a code completion engine inside an editor. Predict the code that continues at the <CURSOR> marker. Reply with ONLY the code to insert at the marker: no explanations, no markdown, no code fences, and do not repeat code that is already written. Match the language, the indentation and the style of the surrounding code. Stop when the inserted code is complete.";
 
+/// The system message of the chat panel: a normal assistant, not a completion engine (its answers keep the markdown
+/// they come with).
+pub const ASSISTANT_SYSTEM: &str = "You are a helpful coding assistant inside the Light IDE. Answer briefly and to the point, in the language the user writes in. Keep code in fenced markdown blocks.";
+
 /// The JSON body of a chat request.
 pub fn chat_body(query: &ChatQuery) -> String {
+    let messages: Vec<serde_json::Value> = query
+        .messages
+        .iter()
+        .map(|(role, content)| serde_json::json!({"role": role, "content": content}))
+        .collect();
     serde_json::json!({
         "model": query.model,
-        "messages": [{"role": "system", "content": query.system}, {"role": "user", "content": query.user}],
+        "messages": messages,
         "max_tokens": MAX_TOKENS,
         "temperature": TEMPERATURE,
         "stream": false,
@@ -230,10 +247,10 @@ pub fn strip_overlap(prefix: &str, text: &str) -> String {
     out[cut.min(out.len())..].join("\n")
 }
 
-/// The arguments of the `curl` that sends to `url`; the body is read from `body_path`, and what `curl` prints is the
-/// response's body followed by a [`MARK`] line with the HTTP status.
-pub fn curl_args(url: &str, body_path: &Path, api_key: &str) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-sS".into(), format!("--max-time={TIMEOUT_SECS}"), "-X".into(), "POST".into()];
+/// The arguments of the `curl` that sends to `url` (waiting at most `timeout` seconds); the body is read from
+/// `body_path`, and what `curl` prints is the response's body followed by a [`MARK`] line with the HTTP status.
+pub fn curl_args(url: &str, body_path: &Path, api_key: &str, timeout: u64) -> Vec<String> {
+    let mut args: Vec<String> = vec!["-sS".into(), format!("--max-time={timeout}"), "-X".into(), "POST".into()];
     args.extend(["-H".to_string(), "Content-Type: application/json".into()]);
     if !api_key.is_empty() {
         args.extend(["-H".to_string(), format!("Authorization: Bearer {api_key}")]);
@@ -247,13 +264,13 @@ pub fn curl_args(url: &str, body_path: &Path, api_key: &str) -> Vec<String> {
 
 /// Send a request and return what the server answered: runs `curl` on the calling thread, so call it from a worker.
 /// Hidden: a request comes after every pause in typing, and a console flashing with each one would drive anyone mad.
-fn send(url: &str, body_json: &str, api_key: &str, read: impl Fn(&str) -> Result<String, String>) -> Result<String, String> {
+fn send(url: &str, body_json: &str, api_key: &str, timeout: u64, read: impl Fn(&str) -> Result<String, String>) -> Result<String, String> {
     let dir = std::env::temp_dir();
     let path: PathBuf = dir.join(format!("light-ai-{}-{}.json", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let result = (|| {
         std::fs::write(&path, body_json).map_err(|e| format!("the request body was not written: {e}"))?;
         let mut cmd = std::process::Command::new("curl");
-        cmd.args(curl_args(url, &path, api_key));
+        cmd.args(curl_args(url, &path, api_key, timeout));
         no_window(&mut cmd);
         let out = cmd.output().map_err(|e| {
             let hint = if e.kind() == std::io::ErrorKind::NotFound { " (curl not found)" } else { "" };
@@ -285,12 +302,19 @@ fn send(url: &str, body_json: &str, api_key: &str, read: impl Fn(&str) -> Result
 
 /// Send the filled-in-the-middle query and return the completion.
 pub fn run(query: &Query) -> Result<String, String> {
-    send(&url(&query.endpoint), &body(query), &query.api_key, parse_json)
+    send(&url(&query.endpoint), &body(query), &query.api_key, TIMEOUT_SECS, parse_json)
 }
 
-/// Send the chat query and return the code to insert.
+/// Send the chat query and return the answer. A conversation is waited for much longer than a suggestion: a small
+/// local model writes its answer for a while.
 pub fn run_chat(query: &ChatQuery) -> Result<String, String> {
-    send(&chat_url(&query.endpoint), &chat_body(query), &query.api_key, parse_json_chat)
+    send(&chat_url(&query.endpoint), &chat_body(query), &query.api_key, CHAT_TIMEOUT_SECS, |rest| parse_json_chat(rest).map(|t| clean_chat(&t)))
+}
+
+/// Send a chat query and return the answer as it came (no code extraction): the chat panel shows the model's
+/// markdown as it is.
+pub fn run_chat_raw(query: &ChatQuery) -> Result<String, String> {
+    send(&chat_url(&query.endpoint), &chat_body(query), &query.api_key, CHAT_TIMEOUT_SECS, parse_json_chat)
 }
 
 /// Keep a helper process off the screen: a console would flash for every request (and every unpacking).
@@ -412,7 +436,7 @@ mod tests {
 
     #[test]
     fn the_chat_body_carries_the_system_and_the_user_messages() {
-        let q = ChatQuery { endpoint: "http://x/v1".into(), api_key: String::new(), model: "m".into(), system: "s".into(), user: "u".into() };
+        let q = ChatQuery::of_two("http://x/v1".into(), String::new(), "m".into(), "s".into(), "u".into());
         let v: serde_json::Value = serde_json::from_str(&chat_body(&q)).unwrap();
         assert_eq!(v["model"], "m");
         assert_eq!(v["messages"][0]["role"], "system");
@@ -472,13 +496,13 @@ mod tests {
 
     #[test]
     fn the_curl_arguments_post_the_body_and_name_the_url() {
-        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "k");
+        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "k", TIMEOUT_SECS);
         assert!(a.contains(&"POST".to_string()));
         assert!(a.iter().any(|s| s == "Authorization: Bearer k"));
         assert!(a.iter().any(|s| s.contains(MARK)));
         assert!(a.iter().any(|s| s.contains("/tmp/b.json")));
         assert!(a.last().unwrap().starts_with("http://x/v1/completions"));
-        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "");
+        let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "", TIMEOUT_SECS);
         assert!(!a.iter().any(|s| s.contains("Authorization")));
     }
 

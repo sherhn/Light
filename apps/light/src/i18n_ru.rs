@@ -1567,4 +1567,17 @@ pub const RU: &[(&str, &str)] = &[
     ("Access token", "Токен доступа"),
     ("Only for servers that ask for one; a server on this machine usually needs none", "Только для серверов, которые его требуют; локальному обычно не нужен"),
     ("Your code is sent to this address and nowhere else: with a server on this machine, nothing leaves the computer.", "Код отправляется только на этот адрес: при локальном сервере ничего не покидает компьютер."),
+    // ---- the chat with the model (the Chat tool window)
+    ("Chat with the Model", "Чат с моделью"),
+    ("Chat", "Чат"),
+    ("Ask about your code - the answers come from the model of the AI settings", "Спрашивайте про свой код — отвечает модель из настроек ИИ"),
+    ("You", "Вы"),
+    ("Attach the current file", "Приложить текущий файл"),
+    ("Ask about the code...", "Спросите про код..."),
+    ("Send", "Отправить"),
+    ("The model is thinking...", "Модель думает..."),
+    ("The model answered nothing", "Модель не дала ответа"),
+    ("There is no server to ask: run the local one or fill in an address in Settings - AI", "Некого спросить: запустите локальный сервер или впишите адрес в Настройки - ИИ"),
+    ("The model is not set: pick one in Settings - AI", "Модель не выбрана: выберите её в Настройках - ИИ"),
+    ("The file I am working in is {0}:", "Я работаю в файле {0}:"),
 ];

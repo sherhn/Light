@@ -17,3 +17,7 @@ A server on a remote machine works the same way: turn "Use the local server" off
 ## What is sent
 
 Light sends the text before and after the caret and, when the project's index knows them, a few signatures of the names the file uses - nothing else, and nothing is kept afterwards. With a server on this machine, no code leaves the computer. The command Suggest Inline Completion (Alt+Slash) asks without waiting for the pause.
+
+## Chat
+
+The Chat tool window talks to the same model the settings point at (the local one when it runs). The whole conversation goes with every ask, the current file can ride along ("Attach the current file"), and the answers come as the model writes them. Clear forgets the conversation.

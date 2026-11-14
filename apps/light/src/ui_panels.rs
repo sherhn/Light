@@ -418,6 +418,7 @@ impl App {
             (BottomTool::Coverage, tr("Coverage").to_string()),
             (BottomTool::Services, tr("Services").to_string()),
             (BottomTool::Profiler, tr("Profiler").to_string()),
+            (BottomTool::Chat, tr("Chat").to_string()),
             (BottomTool::Find, if self.find_results.hits.is_empty() { tr("Find").to_string() } else { format!("{}  {}", tr("Find"), self.find_results.hits.len()) }),
         ];
         let mut switch_to = None;
@@ -522,6 +523,11 @@ impl App {
                     self.debug.console.clear();
                 }
             }
+            BottomTool::Chat => {
+                if self.header_action(ui, hr, slot, Icon::Clear, "Forget the conversation") {
+                    self.chat_clear();
+                }
+            }
             BottomTool::Services => {}
             BottomTool::Profiler => {
                 if self.header_action(ui, hr, slot, Icon::Clear, "Clear profile") {
@@ -570,6 +576,7 @@ impl App {
             Some(BottomTool::Coverage) => self.draw_coverage(ui),
             Some(BottomTool::Services) => self.draw_services(ui),
             Some(BottomTool::Profiler) => self.draw_profiler(ui),
+            Some(BottomTool::Chat) => self.draw_chat(ui, ctx),
             None => {}
         }
     }
@@ -1058,6 +1065,58 @@ impl App {
             self.term.shell = None;
             self.term.focus_input = true;
         }
+    }
+
+    /// The conversation with the model: the exchange so far, then the ask.
+    fn draw_chat(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let pal = self.pal;
+        let thinking = self.chat.pending.is_some();
+        egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add_space(8.0);
+            if self.chat.messages.is_empty() {
+                ui.label(RichText::new(tr("Ask about your code - the answers come from the model of the AI settings")).size(12.5).color(pal.text_dim));
+                ui.add_space(8.0);
+            }
+            for msg in &self.chat.messages {
+                let (who, color) = match msg.role {
+                    crate::chat::Role::User => (tr("You"), pal.accent),
+                    crate::chat::Role::Assistant => (tr("Model"), pal.ok),
+                };
+                ui.label(RichText::new(who).size(11.5).color(color));
+                ui.label(RichText::new(&msg.text).size(13.0).color(pal.text));
+                ui.add_space(10.0);
+            }
+            if let Some(e) = &self.chat.error {
+                ui.label(RichText::new(e).size(12.5).color(pal.error));
+                ui.add_space(8.0);
+            }
+            if thinking {
+                ui.label(RichText::new(tr("The model is thinking...")).size(12.5).color(pal.text_dim));
+                ui.add_space(8.0);
+            }
+            ui.add_space(2.0);
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            widgets::toggle(ui, &pal, &mut self.chat.attach);
+            ui.label(RichText::new(tr("Attach the current file")).size(12.0).color(pal.text_dim));
+        });
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let resp = widgets::TextField::new(&mut self.chat.input).hint(tr("Ask about the code...")).width(ui.available_width() - 130.0).show(ui, &pal);
+            let enter = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if widgets::primary_button(ui, &pal, tr("Send")).clicked() || enter {
+                self.chat_send(ctx);
+            }
+            ui.add_space(6.0);
+            if widgets::secondary_button(ui, &pal, tr("Clear")).clicked() {
+                self.chat_clear();
+            }
+        });
+        ui.add_space(10.0);
     }
 
     fn draw_terminal(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {

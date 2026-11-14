@@ -1,0 +1,15 @@
+[
+  {"op": "log", "value": "@ai_server: the chat asks the same server, and the whole conversation rides along with every ask"},
+  {"op": "open_project", "path": "${PROJ}"},
+  {"op": "wait", "what": "index"},
+  {"op": "command", "value": "view.chat"},
+  {"op": "frames", "value": 4},
+  {"op": "assert_bottom", "value": "chat"},
+  {"op": "chat_ask", "value": "Reply with the single word: pineapple"},
+  {"op": "wait", "what": "chat_reply", "value": "pineapple"},
+  {"op": "chat_ask", "value": "Say the word of the first ask again"},
+  {"op": "wait", "what": "chat_reply", "value": "pineapple"},
+  {"op": "chat_clear"},
+  {"op": "frames", "value": 4},
+  {"op": "quit"}
+]

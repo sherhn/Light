@@ -642,6 +642,7 @@ impl App {
             "view.problems" => self.toggle_bottom(BottomTool::Problems),
             "view.terminal" => self.toggle_bottom(BottomTool::Terminal),
             "view.git" => self.toggle_bottom(BottomTool::Git),
+            "view.chat" => self.toggle_bottom(BottomTool::Chat),
             "view.hide_all" => {
                 if self.left_tool.is_some() || self.bottom_tool.is_some() {
                     self.left_tool = None;

@@ -109,6 +109,8 @@ pub enum Icon {
     Table,
     /// A small four-point star: the settings of the completion-model server.
     Sparkle,
+    /// A speech bubble: the chat with the model.
+    Chat,
 }
 
 pub fn glyph(icon: Icon) -> Option<char> {
@@ -120,6 +122,7 @@ pub fn glyph(icon: Icon) -> Option<char> {
         Icon::File => l::FILE_TEXT,
         Icon::Lisp => return None,
         Icon::Sparkle => return None,
+        Icon::Chat => return None,
         Icon::Play => l::PLAY,
         Icon::Stop => l::SQUARE,
         Icon::Restart => l::ROTATE_CW,
@@ -212,6 +215,12 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let r = Rect::from_center_size(rect.center(), Vec2::splat(size));
             painter.rect_filled(r, CornerRadius::same((size * 0.28) as u8), color.gamma_multiply(0.22));
             painter.text(r.center() + Vec2::new(0.0, size * 0.02), Align2::CENTER_CENTER, "\u{3bb}", egui::FontId::monospace(size * 0.82), color);
+        }
+        Icon::Chat => {
+            let r = Rect::from_center_size(rect.center() - Vec2::new(0.0, size * 0.06), Vec2::new(size * 0.84, size * 0.62));
+            painter.rect_filled(r, CornerRadius::same((size * 0.18).min(8.0) as u8), color);
+            let x = r.left() + size * 0.24;
+            painter.add(egui::Shape::convex_polygon(vec![egui::pos2(x, r.bottom() - 1.0), egui::pos2(x, r.bottom() + size * 0.2), egui::pos2(x + size * 0.16, r.bottom() - 1.0)], color, egui::Stroke::NONE));
         }
         Icon::Sparkle => {
             use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};

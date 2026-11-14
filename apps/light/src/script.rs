@@ -84,6 +84,9 @@ impl App {
             "ai_installed" => cond["value"].as_str().is_some_and(|id| self.ai_server.installing.is_none() && self.ai_setup_installed(id)),
             "ai_server_ready" => self.ai_server_running() && self.ai_server.server.as_ref().is_some_and(|s| s.ready),
             "ai_server_stopped" => !self.ai_server_running(),
+            // the chat: the last answer of the model contains `value` and nothing is being waited for
+            "chat_reply" => self.chat.pending.is_none()
+                && self.chat.messages.iter().rev().find(|m| m.role == crate::chat::Role::Assistant).is_some_and(|m| m.text.contains(cond["value"].as_str().unwrap_or(""))),
             "hover" => self.hover.info.is_some(),
             "checks_idle" => self.checks.idle(),
             "debug_paused" => self.debug.status == crate::app_debug::DebugStatus::Paused && self.debug.stopped.as_ref().is_some_and(|s| !s.frames.is_empty() && !s.scopes.is_empty()) && !self.debug.variables.is_empty(),
@@ -1208,6 +1211,12 @@ impl App {
             "ai_server_start" => self.ai_server_start(&sval),
             "ai_server_stop" => self.ai_server_stop(),
             "ai_setup_remove" => self.ai_setup_remove(&sval),
+            // the chat panel: ask, forget
+            "chat_ask" => {
+                self.chat.input = sval.clone();
+                self.chat_send(ctx);
+            }
+            "chat_clear" => self.chat_clear(),
             "module_install" => self.module_install(&sval),
             "module_remove" => self.module_remove(&sval),
             "module_enable" => self.module_set_enabled(&sval, step["on"].as_bool().unwrap_or(true)),
@@ -1618,6 +1627,7 @@ impl App {
                     Some(BottomTool::Coverage) => "coverage",
                     Some(BottomTool::Services) => "services",
                     Some(BottomTool::Profiler) => "profiler",
+                    Some(BottomTool::Chat) => "chat",
                     None => "none",
                 };
                 if name != sval {

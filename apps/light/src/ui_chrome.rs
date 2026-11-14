@@ -472,6 +472,7 @@ impl App {
                 (Icon::Play, BottomTool::Run, tr("Run (Alt+4)"), None),
                 (Icon::Eye, BottomTool::Repl, tr("REPL (Alt+8)"), self.repl.ready.then_some(pal.ok)),
                 (Icon::History, BottomTool::Git, tr("Git (Alt+9)"), None),
+                (Icon::Chat, BottomTool::Chat, tr("Chat with the Model"), None),
             ];
             let lisp = self.lisp_enabled();
             for (icon, tool, tip, badge) in tools.into_iter().filter(|t| lisp || t.1 != BottomTool::Repl) {

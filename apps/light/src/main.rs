@@ -5,6 +5,7 @@
 mod app;
 mod ai_completion;
 mod ai_local;
+mod chat;
 mod app_updates;
 mod app_notes;
 mod app_transfer;
