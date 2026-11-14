@@ -92,7 +92,9 @@ pub fn server_path(root: &Path) -> Option<PathBuf> {
     find_server(&dir)
 }
 
-/// The server program in an unpacked engine, at any depth (the archives differ in where they put their files).
+/// The server program in an unpacked engine, at any depth (the archives differ in where they put their files). The
+/// name without the extension must be the server's exactly: the archives also carry helpers like
+/// `llama-server-impl.dll`, which is not the program.
 fn find_server(dir: &Path) -> Option<PathBuf> {
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -101,7 +103,7 @@ fn find_server(dir: &Path) -> Option<PathBuf> {
             let p = e.path();
             if p.is_dir() {
                 stack.push(p);
-            } else if p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with(SERVER_BINARY)) {
+            } else if p.file_stem().is_some_and(|n| n.eq_ignore_ascii_case(SERVER_BINARY)) {
                 return Some(p);
             }
         }
@@ -473,6 +475,8 @@ mod tests {
             let mut w = zip::ZipWriter::new(f);
             w.start_file("engine-1/llama-server", zip::write::SimpleFileOptions::default()).unwrap();
             w.write_all(b"#!/bin/sh\n").unwrap();
+            w.start_file("engine-1/llama-server-impl.dll", zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(b"not the program").unwrap();
             w.start_file("engine-1/readme.txt", zip::write::SimpleFileOptions::default()).unwrap();
             w.write_all(b"hi").unwrap();
             w.finish().unwrap();

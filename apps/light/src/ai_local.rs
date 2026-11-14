@@ -210,7 +210,9 @@ impl App {
             while let Some(ev) = s.handle.try_recv() {
                 match ev {
                     RunEvent::Output { text, .. } => {
-                        if text.contains("server is listening") {
+                        // the server announces itself as "listening on http://..." (the wording has varied
+                        // between builds: "server is listening", "server_on_li: listening")
+                        if text.contains("listening on http://") {
                             listening = true;
                         }
                         for line in text.lines() {

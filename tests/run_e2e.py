@@ -149,6 +149,11 @@ def run_one(script_path):
             (config / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "endpoint": ai_server.url, "model": "test-model"}}), encoding="utf-8")
             text = text.replace("${AI}", ai_server.url)
         text = text.replace("${GH_TOKEN}", fake_github.FAKE_TOKEN).replace("${PROJ}", fwd(proj)).replace("${SHOTS}", fwd(SHOTS)).replace("${NAME}", name).replace("${CFG}", fwd(tmp / "cfg")).replace("${SEP}", "\\\\" if os.name == "nt" else "/")
+        if "@real_ai" in text:
+            # the real catalog: the suggestions on, the local server wanted, its model named
+            cfg = tmp / "cfg"
+            cfg.mkdir(exist_ok=True)
+            (cfg / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "local": True, "model": "qwen2.5-coder-3b"}}), encoding="utf-8")
         if "@real_ai" in text and not os.environ.get("LIGHT_E2E_REAL_AI"):
             # the real catalog downloads gigabytes and needs a GPU: only run when it is asked for
             return name, True, "skipped: LIGHT_E2E_REAL_AI is not set", 0.0
@@ -485,10 +490,12 @@ def run_one(script_path):
         try:
             # A debugger can leave descendants holding inherited pipe handles after the IDE exits.
             # Log to a file so waiting for the IDE never waits for those unrelated pipe handles.
+            # A real-catalog setup downloads gigabytes: it gets an hour.
+            limit = 3600 if "@real_ai" in text else 600
             with log.open("w", encoding="utf-8") as stream:
-                p = subprocess.run(launch, stdout=stream, stderr=subprocess.STDOUT, timeout=600, env=env)
+                p = subprocess.run(launch, stdout=stream, stderr=subprocess.STDOUT, timeout=limit, env=env)
         except subprocess.TimeoutExpired:
-            return name, False, "TIMEOUT after 600s\n" + log.read_text(encoding="utf-8", errors="replace"), time.time() - t0
+            return name, False, f"TIMEOUT after {limit}s\n" + log.read_text(encoding="utf-8", errors="replace"), time.time() - t0
         out = log.read_text(encoding="utf-8", errors="replace")
         if os.environ.get("LIGHT_E2E_VERBOSE"):
             print(out)
