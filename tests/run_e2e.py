@@ -106,6 +106,40 @@ def run_one(script_path):
         if "@http_server" in text:
             http_server = fake_http.Server().start()
             text = text.replace("${HTTP}", http_server.url)
+        if "@ai_local" in text:
+            # the whole local-AI flow against a fixture catalog: a tiny "engine" (a script that speaks like
+            # llama-server) and a tiny "model", both checked against pinned hashes, served as file:// URLs
+            import hashlib, zipfile
+            fixture = tmp / "ai-fixture"
+            fixture.mkdir(exist_ok=True)
+            py = sys.executable.replace("\\", "/")
+            (fixture / "fake_engine.py").write_text((ROOT / "tests" / "fake_engine.py").read_text(encoding="utf-8"), encoding="utf-8")
+            crlf = chr(13) + chr(10)
+            (fixture / "llama-server.cmd").write_text(crlf.join(["@echo off", '"' + py + '" "%~dp0fake_engine.py" %*', ""]), encoding="utf-8")
+            engine_zip = fixture / "engine.zip"
+            with zipfile.ZipFile(engine_zip, "w") as z:
+                for fn in ("llama-server.cmd", "fake_engine.py"):
+                    z.write(fixture / fn, fn)
+            model = fixture / "model.bin"
+            model.write_bytes(bytes(range(256)) * 4)
+            catalog = {
+                "version": 1,
+                "engine_version": "b-test",
+                "engine_license": "MIT",
+                "engine_homepage": "https://example.org/engine",
+                "engines": {"win-x64": {"url": engine_zip.as_uri(), "size": engine_zip.stat().st_size, "sha256": hashlib.sha256(engine_zip.read_bytes()).hexdigest()},
+                            "linux-x64": {"url": engine_zip.as_uri(), "size": engine_zip.stat().st_size, "sha256": hashlib.sha256(engine_zip.read_bytes()).hexdigest()},
+                            "macos-arm64": {"url": engine_zip.as_uri(), "size": engine_zip.stat().st_size, "sha256": hashlib.sha256(engine_zip.read_bytes()).hexdigest()}},
+                "models": [{"id": "test-coder", "name": "Test Coder", "params": "0.1B", "quant": "Q0", "license": "MIT", "homepage": "https://example.org/model",
+                            "file": {"url": model.as_uri(), "size": model.stat().st_size, "sha256": hashlib.sha256(model.read_bytes()).hexdigest()}}],
+            }
+            cfg = tmp / "cfg"
+            cfg.mkdir(exist_ok=True)
+            (cfg / "ai-catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+            (cfg / "settings.json").write_text(json.dumps({"ai_completion": {"enabled": True, "local": True, "model": "test-coder"}}), encoding="utf-8")
+            ai_dir = tmp / "ai"
+            ai_dir.mkdir(exist_ok=True)
+            text = text.replace("${AIDIR}", fwd(ai_dir))
         if "@ai_server" in text:
             # the mock of a completion-model server: ${AI} is its base address, and what the IDE
             # actually asked is left in ai-request.json for the script's file checks
@@ -354,6 +388,9 @@ def run_one(script_path):
 
             shutil.rmtree(proj / ".git", onexc=_unlock)
         env = dict(os.environ, LIGHT_CONFIG_DIR=str(tmp / "cfg"))
+        if "@ai_local" in text:
+            env["LIGHT_AI_DIR"] = str(tmp / "ai")
+            env["LIGHT_AI_CATALOG"] = str(tmp / "cfg" / "ai-catalog.json")
         if "@managed_server" in text:
             env["LIGHT_SERVERS_DIR"] = str(tmp / "servers")
         if "@fake_clangd" in text:

@@ -1,0 +1,35 @@
+[
+  {"op": "log", "value": "@ai_local: the setup downloads from the fixture catalog and is checked, the server runs and answers the suggestions"},
+  {"op": "open_project", "path": "${PROJ}"},
+  {"op": "wait", "what": "index"},
+  {"op": "open", "path": "${PROJ}/src/scratch.lisp"},
+  {"op": "frames", "value": 4},
+
+  {"op": "log", "value": "the setup downloads (engine and model, each against its pinned hash)"},
+  {"op": "ai_install", "value": "test-coder"},
+  {"op": "wait", "what": "ai_installed", "value": "test-coder"},
+
+  {"op": "log", "value": "the server starts and answers: the ghost text comes from it, Tab takes it in"},
+  {"op": "ai_server_start", "value": "test-coder"},
+  {"op": "wait", "what": "ai_server_ready"},
+  {"op": "set_text", "value": ";; Multiplies the numbers.\n(defun mul (a b)"},
+  {"op": "caret", "line": 2, "col": 17},
+  {"op": "key", "value": "Alt+Slash"},
+  {"op": "wait", "what": "ai_ghost"},
+  {"op": "key", "value": "Tab"},
+  {"op": "assert_text", "value": ";; Multiplies the numbers.\n(defun mul (a b)\n    x * y\n}"},
+  {"op": "wait", "what": "file_contains", "path": "${AIDIR}/models/test-coder.gguf.requests", "value": "<|fim_prefix|>"},
+
+  {"op": "log", "value": "stopped, started again, stopped: the server is the IDE's to run and to kill"},
+  {"op": "ai_server_stop"},
+  {"op": "wait", "what": "ai_server_stopped"},
+  {"op": "ai_server_start", "value": "test-coder"},
+  {"op": "wait", "what": "ai_server_ready"},
+  {"op": "ai_server_stop"},
+  {"op": "wait", "what": "ai_server_stopped"},
+
+  {"op": "log", "value": "the setup can be removed"},
+  {"op": "ai_setup_remove", "value": "test-coder"},
+  {"op": "frames", "value": 10},
+  {"op": "quit"}
+]

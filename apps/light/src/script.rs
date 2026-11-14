@@ -80,6 +80,10 @@ impl App {
             // the completion server's suggestion stands at the caret (or none does)
             "ai_ghost" => self.ai_ghost_live(),
             "ai_no_ghost" => self.ai.ghost.is_none(),
+            // the setup of the local completion server: downloaded, answering, stopped
+            "ai_installed" => cond["value"].as_str().is_some_and(|id| self.ai_server.installing.is_none() && self.ai_setup_installed(id)),
+            "ai_server_ready" => self.ai_server_running() && self.ai_server.server.as_ref().is_some_and(|s| s.ready),
+            "ai_server_stopped" => !self.ai_server_running(),
             "hover" => self.hover.info.is_some(),
             "checks_idle" => self.checks.idle(),
             "debug_paused" => self.debug.status == crate::app_debug::DebugStatus::Paused && self.debug.stopped.as_ref().is_some_and(|s| !s.frames.is_empty() && !s.scopes.is_empty()) && !self.debug.variables.is_empty(),
@@ -1199,6 +1203,11 @@ impl App {
                 let error = match &self.popup { Popup::Clone(state) => state.error.as_deref(), _ => None };
                 if !error.is_some_and(|error| error.contains(&sval)) { self.fail(format!("expected clone error containing {sval:?}, got {error:?}")); }
             }
+            // the completion setup of the AI page of the settings: install, run, stop, remove
+            "ai_install" => self.ai_install(&sval),
+            "ai_server_start" => self.ai_server_start(&sval),
+            "ai_server_stop" => self.ai_server_stop(),
+            "ai_setup_remove" => self.ai_setup_remove(&sval),
             "module_install" => self.module_install(&sval),
             "module_remove" => self.module_remove(&sval),
             "module_enable" => self.module_set_enabled(&sval, step["on"].as_bool().unwrap_or(true)),

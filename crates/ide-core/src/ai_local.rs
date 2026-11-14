@@ -44,7 +44,8 @@ pub fn catalog_from_str(text: &str) -> Result<Catalog, String> {
         if a.sha256.len() != 64 || !a.sha256.chars().all(|ch| ch.is_ascii_hexdigit()) {
             return Err(format!("a SHA-256 in the catalog is not a hash: {}", a.url));
         }
-        if !a.url.starts_with("https://") {
+        if !a.url.starts_with("https://") && !a.url.starts_with("file://") {
+            // the built-in catalog speaks https; `file://` is for the tests' local override
             return Err(format!("a catalog address is not https: {}", a.url));
         }
     }
@@ -134,7 +135,7 @@ pub fn install_setup(entry: &ModelEntry, root: &Path, cancel: &AtomicBool, repor
     if server_path(root).is_none() {
         let dir = engine_dir(root);
         let ext = Path::new(&engine.url).extension().and_then(|e| e.to_str()).unwrap_or("zip");
-        let archive = engines_dir(root).join(format!("engine.{}.part", ext));
+        let archive = engines_dir(root).join(format!("llama-{}.{}", catalog().engine_version, ext));
         download_artifact(engine, &archive, cancel, &|done| report(Step::Engine, done))?;
         let result = unpack_engine(&archive, &dir);
         let _ = std::fs::remove_file(&archive);
@@ -280,11 +281,19 @@ fn unpack_tar(archive: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// The command that runs the server for `model` on `port` (the GPU layers are all asked for; a machine without a
-/// GPU reports an error through the log).
+/// GPU reports an error through the log). A `.cmd`/`.bat` server goes through `cmd /C call`, which is how Windows
+/// runs those anyway.
 pub fn server_command(server: &Path, model: &Path, port: u16) -> Command {
-    let mut cmd = Command::new(server);
-    cmd.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--ctx-size", "8192", "-ngl", "99", "-m"]);
-    cmd.arg(model);
+    let args: Vec<String> = vec!["--host".to_string(), "127.0.0.1".into(), "--port".into(), port.to_string(), "--ctx-size".into(), "8192".into(), "-ngl".into(), "99".into(), "-m".into()];
+    let kind = server.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mut cmd = if kind == "cmd" || kind == "bat" {
+        let mut c = Command::new("cmd");
+        c.arg("/C").arg("call").arg(server);
+        c
+    } else {
+        Command::new(server)
+    };
+    cmd.args(args).arg(model);
     cmd
 }
 
