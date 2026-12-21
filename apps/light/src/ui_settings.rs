@@ -139,6 +139,7 @@ impl App {
         let mut redetect = false;
         let mut registry_changed = false;
         let mut open_modules = false;
+        let mut exit_for_update = false;
         let screen = ctx.content_rect();
         let (dw, dh) = (DIALOG_W.min(screen.width() - 40.0), DIALOG_H.min(screen.height() - 40.0));
         egui::Area::new(egui::Id::unique("settings")).order(egui::Order::Foreground).anchor(Align2::CENTER_CENTER, Vec2::ZERO).show(ctx, |ui| {
@@ -173,7 +174,7 @@ impl App {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show_fading(&mut bui, |ui| {
                     ui.set_width(body.width() - 14.0);
                     match page {
-                        8 => self.draw_updates_settings(ui),
+                        8 => exit_for_update = self.draw_updates_settings(ui),
                         9 => self.draw_ai_settings(ui),
                         0 => {
                             group(ui, &pal, tr("Theme"), |ui, rows| {
@@ -421,7 +422,7 @@ impl App {
             self.lisp = self.resolve_lisp();
             detected = self.lisp.as_ref().map(|l| l.describe()).unwrap_or_default();
         }
-        if open_modules {
+        if open_modules || exit_for_update {
             close = true;
         }
         if close {
@@ -434,6 +435,9 @@ impl App {
             self.editor_focus = true;
             if open_modules {
                 self.open_modules_tab();
+            }
+            if exit_for_update {
+                self.run_command(ctx, "app.exit");
             }
         } else {
             self.popup = Popup::Settings { lisp_path, detected, filter, page };

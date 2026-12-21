@@ -40,6 +40,9 @@ pub struct UpdateState {
 
 fn root() -> Option<PathBuf> { Settings::config_dir().map(|p| p.join("updates")) }
 fn read_json<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> { serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string()) }
+fn native_package() -> bool {
+    cfg!(target_os = "linux") && std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join(".light-package-manager"))).is_some_and(|p| p.is_file())
+}
 fn install_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let parent = exe.parent()?;
@@ -146,7 +149,7 @@ fn check(cache: &Path, installation: Option<&Path>, download_ide: bool, download
         if !download_ide { return Ok(()) }
         let Some(installation) = installation else {
             // Never replace dpkg-owned files. Download the signed native package for the OS installer.
-            if cfg!(target_os = "linux") && std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join(".light-package-manager"))).is_some_and(|p| p.is_file()) {
+            if native_package() {
                 let artifact = metadata.targets.get(&format!("{}-installer", engine::platform())).ok_or("this platform has no native update package")?;
                 result.installer = Some(engine::download(artifact, &cache.join("installers").join(&metadata.version))?);
             }
@@ -248,7 +251,7 @@ impl App {
     }
     pub fn poll_updates(&mut self, ctx: &eframe::egui::Context) {
         // Quick View never constructs App. Scripted/test windows never use the live feeds.
-        if self.script.is_some() || std::env::var_os("LIGHT_DISABLE_AUTO_UPDATES").is_some() { return }
+        if self.script.is_some() { return }
         if let Some(rx) = &self.updater.receiver {
             let result = match rx.try_recv() {
                 Ok(result) => Some(result),
@@ -256,12 +259,19 @@ impl App {
                 Err(mpsc::TryRecvError::Disconnected) => Some(Outcome { status: tr("Update check stopped unexpectedly; you can retry").into(), ..Default::default() }),
             };
             if let Some(result) = result {
-                self.updater.status = result.status; self.updater.available = result.available; self.updater.ready = result.ready; self.updater.installer = result.installer;
+                self.updater.status = result.status;
+                // A failed or metadata-only check does not remove a staged bundle.
+                if result.ready || !self.updater.ready {
+                    self.updater.available = result.available;
+                    self.updater.ready = result.ready;
+                    self.updater.installer = result.installer;
+                }
                 self.updater.working = false; self.updater.receiver = None;
                 self.updater.next_check = engine::now() + INTERVAL;
             }
         }
-        if self.now > 10.0 && engine::now() >= self.updater.next_check && (self.settings.auto_update_ide || self.settings.auto_update_modules) { self.check_updates(false); }
+        if self.now > 10.0 && engine::now() >= self.updater.next_check && (self.settings.auto_update_ide || self.settings.auto_update_modules)
+            && std::env::var_os("LIGHT_DISABLE_AUTO_UPDATES").is_none() { self.check_updates(false); }
         if self.updater.working { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
     }
     pub fn start_update_after_exit(&mut self) {
@@ -320,8 +330,29 @@ impl App {
         match result { Ok(()) => self.toast(tr("Previous module version will be restored on the next start; automatic updates for it are paused"), Sev::Weak), Err(e) => self.toast(e, Sev::Error) }
     }
 
-    pub fn draw_updates_settings(&mut self, ui: &mut eframe::egui::Ui) {
-        ui.heading(tr("Updates"));
+    pub fn draw_updates_settings(&mut self, ui: &mut eframe::egui::Ui) -> bool {
+        let mut exit = false;
+        ui.heading(concat!("Light ", env!("CARGO_PKG_VERSION")));
+        if let Some(version) = &self.updater.available {
+            ui.label(crate::i18n::fmt("Available version: {}", &[version]));
+        }
+        ui.add_enabled_ui(!self.updater.working, |ui| {
+            if ui.button(tr("Check for updates")).clicked() { self.check_updates(false); }
+            if self.updater.ready && !self.updater.rollback_requested {
+                if ui.button(tr("Close Light and install update")).clicked() {
+                    self.updater.apply_requested = true;
+                    exit = true;
+                }
+            } else if self.updater.installation.is_none() && !native_package() {
+                if ui.button(tr("Open release downloads")).clicked() {
+                    crate::input::open_url("https://github.com/sherhn/Light/releases/latest");
+                }
+            } else if let Some(installer) = &self.updater.installer {
+                if ui.button(tr("Show downloaded system package")).clicked() { crate::input::reveal_in_file_manager(installer); }
+            } else if self.updater.available.is_some() && !self.updater.rollback_requested
+                && ui.button(tr("Download update now")).clicked() { self.check_updates(true); }
+        });
+        if self.updater.working { ui.spinner(); }
         ui.add_space(10.0);
         ui.checkbox(&mut self.settings.auto_update_ide, tr("Download IDE updates in the background"));
         ui.checkbox(&mut self.settings.auto_update_modules, tr("Download official module updates in the background"));
@@ -331,19 +362,32 @@ impl App {
             ui.label(tr("This copy is managed by a package manager or is a development build. Install a release bundle to enable automatic IDE replacement."));
         }
         ui.add_space(12.0);
-        if ui.add_enabled(!self.updater.working, eframe::egui::Button::new(tr("Check for updates"))).clicked() { self.check_updates(false); }
-        if self.updater.available.is_some() && !self.updater.ready && self.updater.installation.is_some()
-            && ui.add_enabled(!self.updater.working, eframe::egui::Button::new(tr("Download update now"))).clicked() { self.check_updates(true); }
-        if self.updater.working { ui.spinner(); }
-        if let Some(installer) = &self.updater.installer && ui.button(tr("Show downloaded system package")).clicked() { crate::input::reveal_in_file_manager(installer); }
-        if self.updater.ready && ui.button(tr("Apply update after closing Light")).clicked() { self.updater.apply_requested = true; self.updater.status = tr("Update queued; close Light when ready").into(); }
+        if self.updater.ready && !self.updater.working && !self.updater.rollback_requested && ui.button(tr("Apply update after closing Light")).clicked() { self.updater.apply_requested = true; self.updater.status = tr("Update queued; close Light when ready").into(); }
         if self.updater.can_rollback && ui.button(tr("Restore previous IDE version after closing")).clicked() && let Err(e) = self.queue_ide_rollback() { self.toast(e, Sev::Error); }
         if !self.updater.status.is_empty() {
             let status = self.updater.status.lines().map(|line| crate::i18n::tr_dyn(line).to_string()).collect::<Vec<_>>().join("\n");
             ui.add(eframe::egui::Label::new(status).wrap());
             if ui.button(tr("Copy update status")).clicked() { ui.ctx().copy_text(self.updater.status.clone()); }
         }
+        exit
     }
+}
+
+#[cfg(test)]
+#[test]
+fn manual_check_keeps_a_downloaded_update_when_the_feed_fails() {
+    let mut app = App::new(Settings { auto_update_ide: false, auto_update_modules: false, ..Default::default() });
+    let (tx, rx) = mpsc::channel();
+    app.updater.receiver = Some(rx);
+    app.updater.working = true;
+    app.updater.ready = true;
+    app.updater.available = Some("2.0.0".into());
+    tx.send(Outcome { status: "offline".into(), ..Default::default() }).unwrap();
+    app.poll_updates(&eframe::egui::Context::default());
+    assert!(!app.updater.working);
+    assert_eq!(app.updater.status, "offline");
+    assert!(app.updater.ready);
+    assert_eq!(app.updater.available.as_deref(), Some("2.0.0"));
 }
 
 fn apply_ide(path: &Path) -> Result<(), String> {
