@@ -250,7 +250,7 @@ pub fn strip_overlap(prefix: &str, text: &str) -> String {
 /// The arguments of the `curl` that sends to `url` (waiting at most `timeout` seconds); the body is read from
 /// `body_path`, and what `curl` prints is the response's body followed by a [`MARK`] line with the HTTP status.
 pub fn curl_args(url: &str, body_path: &Path, api_key: &str, timeout: u64) -> Vec<String> {
-    let mut args: Vec<String> = vec!["-sS".into(), format!("--max-time={timeout}"), "-X".into(), "POST".into()];
+    let mut args: Vec<String> = vec!["-sS".into(), "--max-time".into(), timeout.to_string(), "-X".into(), "POST".into()];
     args.extend(["-H".to_string(), "Content-Type: application/json".into()]);
     if !api_key.is_empty() {
         args.extend(["-H".to_string(), format!("Authorization: Bearer {api_key}")]);
@@ -497,6 +497,7 @@ mod tests {
     #[test]
     fn the_curl_arguments_post_the_body_and_name_the_url() {
         let a = curl_args("http://x/v1/completions", Path::new("/tmp/b.json"), "k", TIMEOUT_SECS);
+        assert!(a.windows(2).any(|pair| pair[0] == "--max-time" && pair[1] == TIMEOUT_SECS.to_string()));
         assert!(a.contains(&"POST".to_string()));
         assert!(a.iter().any(|s| s == "Authorization: Bearer k"));
         assert!(a.iter().any(|s| s.contains(MARK)));
