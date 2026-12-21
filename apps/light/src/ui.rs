@@ -117,8 +117,9 @@ impl eframe::App for App {
         egui::Panel::left("strip").exact_size(STRIP_W).resizable(false).show_separator_line(false).frame(none).show(ui, |ui| self.draw_tool_strip(ui, &ctx));
         if let Some(t) = self.left_tool {
             let margin = Margin { left: 0, right: gap, top: 0, bottom: gap };
-            let (panel_id, width) = if t == LeftTool::Commit { ("left_commit", 360.0) } else { ("left_tool", 290.0) };
-            egui::Panel::left(panel_id).resizable(true).default_size(width).size_range(220.0..=700.0).show_separator_line(false).frame(none.inner_margin(margin)).show(ui, |ui| {
+            let (panel_id, width) = if t == LeftTool::Commit { ("left_commit", self.settings.commit_width) } else { ("left_tool", self.settings.sidebar_width) };
+            let maximum = (ui.available_width() - 240.0).clamp(220.0, 700.0);
+            let panel = egui::Panel::left(panel_id).resizable(true).default_size(width.clamp(220.0, maximum)).size_range(220.0..=maximum).show_separator_line(false).frame(none.inner_margin(margin)).show(ui, |ui| {
                 // no card behind the side panels: a short file tree on a big slab looks like an empty block
                 widgets::card_frame(&pal, egui::Color32::TRANSPARENT).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
@@ -131,6 +132,11 @@ impl eframe::App for App {
                     }
                 });
             });
+            let actual = panel.response.rect.width();
+            if width <= maximum || actual < maximum - 1.0 {
+                if t == LeftTool::Commit { self.settings.commit_width = actual; }
+                else { self.settings.sidebar_width = actual; }
+            }
         }
         if self.bottom_tool.is_some() {
             let margin = Margin { left: 0, right: gap, top: gap, bottom: gap };
@@ -142,7 +148,8 @@ impl eframe::App for App {
             };
             let maximum = (ui.available_height() - editor_space).clamp(120.0, 900.0);
             let minimum = if self.bottom_tool == Some(BottomTool::Profiler) { maximum.min(240.0) } else { 120.0 };
-            egui::Panel::bottom("bottom_tool").resizable(true).default_size(280.0_f32.min(maximum)).size_range(minimum..=maximum).show_separator_line(false).frame(none.inner_margin(margin)).show(ui, |ui| {
+            let height = self.settings.bottom_height;
+            let panel = egui::Panel::bottom("bottom_tool").resizable(true).default_size(height.clamp(minimum, maximum)).size_range(minimum..=maximum).show_separator_line(false).frame(none.inner_margin(margin)).show(ui, |ui| {
                 widgets::card_frame(&pal, pal.panel_bg).show(ui, |ui| {
                     if self.bottom_tool == Some(BottomTool::Debug) {
                         // Keep oversized debugger content from shifting the bottom panel's reported bounds.
@@ -157,6 +164,10 @@ impl eframe::App for App {
                     }
                 });
             });
+            let actual = panel.response.rect.height();
+            if (height <= maximum || actual < maximum - 1.0) && (height >= minimum || actual > minimum + 1.0) {
+                self.settings.bottom_height = actual;
+            }
         }
         let margin = Margin { left: 0, right: gap, top: 0, bottom: if self.bottom_tool.is_some() { 0 } else { gap } };
         egui::CentralPanel::default().frame(none.inner_margin(margin)).show(ui, |ui| {

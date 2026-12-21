@@ -211,6 +211,10 @@ pub const MAX_POSITIONS: usize = 200;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// Tool panel sizes in logical points, shared between projects.
+    pub sidebar_width: f32,
+    pub commit_width: f32,
+    pub bottom_height: f32,
     pub theme: Theme,
     /// The colours of [`Theme::Custom`].
     pub custom_theme: CustomTheme,
@@ -316,6 +320,9 @@ impl Default for Settings {
             logo: LogoStyle::Auto,
             external_logo: LogoStyle::Auto,
             git_auto_fetch: true,
+            sidebar_width: 290.0,
+            commit_width: 360.0,
+            bottom_height: 280.0,
             auto_update_ide: true,
             auto_update_modules: true,
             module_update_pins: BTreeSet::new(),
@@ -418,6 +425,9 @@ mod tests {
         let d = TempDir::new("settings");
         let f = d.path().join("cfg/settings.json");
         let mut s = Settings { theme: Theme::Light, theme_contrast: 140, file_icon_style: FileIconStyle::Monochrome, font_size: 17.0, logo: LogoStyle::Light, external_logo: LogoStyle::Dark, ..Settings::default() };
+        s.sidebar_width = 417.0;
+        s.commit_width = 501.0;
+        s.bottom_height = 322.0;
         s.push_recent_project("E:/p");
         s.save_to(&f).unwrap();
         let back = Settings::load_from(&f);
