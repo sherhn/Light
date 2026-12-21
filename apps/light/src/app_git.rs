@@ -270,6 +270,11 @@ impl App {
 
     /// Make sure every open document knows its base content (for gutter markers).
     pub fn git_update_bases(&mut self) {
+        // Without a base, every document stays pending. Avoid probing .git/info/exclude
+        // on every frame (especially expensive across the WSL filesystem boundary).
+        if self.git.repo.is_none() && !self.git.local.as_ref().is_some_and(|l| matches!(l.base(), Base::Local(_))) {
+            return;
+        }
         let todo: Vec<(usize, PathBuf)> = self.docs.iter().enumerate().filter(|(_, d)| d.git_base.is_none() && d.diff.is_none()).filter_map(|(i, d)| d.path.clone().map(|p| (i, p))).collect();
         if todo.is_empty() {
             return;

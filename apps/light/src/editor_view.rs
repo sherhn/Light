@@ -294,7 +294,8 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
         let line = (lf.max(0.0).floor() as usize).min(total_lines.saturating_sub(1));
         state.scroll.y = ((row_of_line(line) as f32 + lf.max(0.0).fract()) * lh).max(0.0);
     }
-    let region_start: std::collections::HashMap<usize, &Region> = regions.iter().map(|r| (r.start_line, r)).collect();
+    // Folding produces one region per start line in ascending order.
+    let region_start = |line: usize| regions.binary_search_by_key(&line, |r| r.start_line).ok().map(|i| &regions[i]);
 
     let full = ui.available_rect_before_wrap();
     let gutter_rect = Rect::from_min_size(full.min, Vec2::new(gutter_w, full.height()));
@@ -432,6 +433,9 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
             ui.data_mut(|data| data.insert_temp(egui::Id::unique("editor_context_rects"), menu_rects));
         });
         let painter = ui.painter_at(text_rect);
+        // ScrollArea applies wheel input after painting. Keep the gutter and minimap
+        // on the same pixel-aligned origin as the text until this frame is complete.
+        state.scroll = text_rect.min - rect.min;
         let origin = rect.min + Vec2::new(TEXT_PAD, 0.0);
         let first = ((viewport.min.y / lh).floor().max(0.0)) as usize;
         let last = (((viewport.max.y / lh).ceil()) as usize + 1).min(rows.len());
@@ -552,7 +556,7 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
             }
 
             // folded placeholder
-            if let Some(r) = region_start.get(&line_no)
+            if let Some(r) = region_start(line_no)
                 && folds.contains(&r.key)
             {
                 let xe = x0 + display_col(line, ncols) as f32 * cw + 8.0;
@@ -744,7 +748,6 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
             });
         }
     });
-    state.scroll = area.state.clamped_offset();
     {
         let row_f = state.scroll.y.max(0.0) / lh;
         let r = (row_f.floor() as usize).min(rows.len().saturating_sub(1));
@@ -806,7 +809,7 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
             let color = if line_no == caret_line { pal.line_number_active } else { pal.line_number };
             gp.text(Pos2::new(num_right, y + lh * 0.5), Align2::RIGHT_CENTER, line_no + 1, num_font.clone(), color);
         }
-        if let Some(r) = region_start.get(&line_no) {
+        if let Some(r) = region_start(line_no) {
             let folded = folds.contains(&r.key);
             if folded || hover_gutter {
                 let cr = Rect::from_center_size(Pos2::new(fold_x, y + lh * 0.5), Vec2::splat(12.0));
@@ -904,7 +907,7 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
             out.icon_click = Some((line, Pos2::new(icon_x, y + lh + 2.0)));
         } else if p.x > gutter_rect.max.x - FOLD_W {
             if let Some(line) = rows.get(row_at(p))
-                && let Some(r) = region_start.get(&line)
+                && let Some(r) = region_start(line)
             {
                 out.fold_toggle = Some(r.key.clone());
             }
@@ -1007,6 +1010,7 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
         ui.painter_at(hbar).rect_filled(t, CornerRadius::same(3), thumb(&hresp));
     }
     state.spans = Some((spans_rev, spans));
+    state.scroll = area.state.clamped_offset();
     state.regions = Some((regions_rev, regions));
     ui.advance_cursor_after_rect(full);
     out
@@ -1015,6 +1019,32 @@ pub fn show(ui: &mut egui::Ui, ed: &mut Editor, state: &mut ViewState, folds: &m
 #[cfg(test)]
 mod scrollbar_tests {
     use super::*;
+
+    #[test]
+    fn wheel_moves_text_and_gutter_together_over_multiple_frames() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let pal = Palette::for_settings(&ide_core::settings::Settings::default());
+        let mut editor = Editor::new(&"hello\n".repeat(100), lisp_syntax::Dialect::CommonLisp);
+        let mut state = ViewState::default();
+        let mut folds = HashSet::new();
+        let cfg = ViewCfg { pal: &pal, font_size: 14.0, line_numbers: true, whitespace: false, rainbow: false, focused: true, markers: &[], find: &[], find_current: None, git_marks: &[], minimap: false, doc_id: 0, icons: &[], line_tints: &[], breakpoint_lane: false, breakpoints: &[], coverage: &[], annotations: &[], ghost: None };
+        let mut positions = Vec::new();
+        for frame in 0..9 {
+            let mut events = vec![egui::Event::PointerMoved(Pos2::new(150.0, 100.0))];
+            if frame == 2 {
+                events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -80.0), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE });
+            }
+            let before = state.scroll.y;
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 300.0))), events, ..Default::default() }, |ui| {
+                show(ui, &mut editor, &mut state, &mut folds, &cfg);
+            });
+            output.textures_delta.clear();
+            assert!((state.top_line_f * line_height_for(cfg.font_size) - before).abs() <= 1.0);
+            positions.push(state.scroll.y);
+        }
+        assert!(positions.windows(2).filter(|p| p[1] > p[0]).count() >= 3);
+    }
 
     #[test]
     fn horizontal_scrollbar_drags_without_covering_or_selecting_the_only_line() {

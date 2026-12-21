@@ -993,7 +993,7 @@ impl App {
         self.poll_chat(ctx);
 
         // external file changes (once a second)
-        if self.now - self.last_disk_check > 1.0 {
+        if self.now - self.last_disk_check > 1.0 && !ctx.input(|i| i.is_scrolling()) {
             self.last_disk_check = self.now;
             let mut reloaded = vec![];
             for d in self.docs.iter_mut() {
