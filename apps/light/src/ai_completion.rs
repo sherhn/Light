@@ -87,13 +87,7 @@ impl Job {
                 ai::run(&ai::Query { endpoint: self.endpoint, api_key: self.api_key, model: self.model, prompt })
             }
             ide_core::settings::AiMode::Chat => {
-                let query = ai::ChatQuery {
-                    endpoint: self.endpoint,
-                    api_key: self.api_key,
-                    model: self.model,
-                    system: ai::CHAT_SYSTEM.to_string(),
-                    user: ai::chat_user(&notes, &self.prefix, &self.suffix),
-                };
+                let query = ai::ChatQuery::of_two(self.endpoint, self.api_key, self.model, ai::CHAT_SYSTEM.to_string(), ai::chat_user(&notes, &self.prefix, &self.suffix));
                 let answer = ai::run_chat(&query)?;
                 Ok(ai::strip_overlap(&self.prefix, &answer))
             }
